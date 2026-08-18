@@ -278,7 +278,6 @@ def _load_via_arch_spec(pth_path: pathlib.Path, arch_path: pathlib.Path):
 
     _add_repo_root_to_path()
 
-    # Dynamically load the arch spec file as a module.
     import importlib.util
     spec = importlib.util.spec_from_file_location("_arch_spec", arch_path)
     arch_mod = importlib.util.module_from_spec(spec)
@@ -293,10 +292,8 @@ def _load_via_arch_spec(pth_path: pathlib.Path, arch_path: pathlib.Path):
     log.info("Building model from arch spec: %s", arch_path)
     model = arch_mod.build_model()
 
-    # Load weights.
     state = torch.load(pth_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict):
-        # Handle common checkpoint wrappers.
         if "model" in state:
             state = state["model"]
         elif "state_dict" in state:
@@ -323,7 +320,6 @@ def load_pytorch_model(args):
 
     log.info("Loading PyTorch model from: %s", pth_path)
 
-    # ── 1. Try full-model load ──────────────────────────────────────────── #
     try:
         obj = torch.load(pth_path, map_location="cpu", weights_only=False)
         if isinstance(obj, dict):
@@ -334,13 +330,9 @@ def load_pytorch_model(args):
     except Exception as full_err:
         log.debug("Full-model load did not succeed (%s). Falling back …", full_err)
 
-    # ── 2. Arch-spec path (preferred for models/ structure) ─────────────── #
-    # Resolve arch file: explicit --arch > auto-discover from weight stem.
     if args.arch:
         arch_path = pathlib.Path(args.arch).resolve()
     else:
-        # Auto-discover: models/weights/efficientnet_b3.pth
-        #              → models/archs/efficientnet_b3.py
         repo_root   = pathlib.Path(__file__).resolve().parents[1]
         weight_stem = pth_path.stem                          # e.g. efficientnet_b3
         arch_path   = repo_root / "models" / "archs" / f"{weight_stem}.py"
@@ -354,7 +346,6 @@ def load_pytorch_model(args):
         model.eval()
         return model
 
-    # ── 3. Legacy --model-module / --model-class path ────────────────────── #
     if args.model_module and args.model_class:
         _add_repo_root_to_path()
         import json
@@ -372,7 +363,6 @@ def load_pytorch_model(args):
         model.eval()
         return model
 
-    # ── Nothing worked ───────────────────────────────────────────────────── #
     log.error(
         "Cannot load '%s': it appears to be a state dict, but no arch spec "
         "was found or provided.\n"
@@ -392,7 +382,6 @@ def export_to_onnx(model, args, workdir: pathlib.Path) -> pathlib.Path:
     onnx_path = workdir / "model.onnx"
     simplified_path = workdir / "model_simplified.onnx"
 
-    # Dummy input:  [N, C, H, W]  — PyTorch NCHW layout.
     dummy_input = torch.randn(
         args.batch_size, args.channels, args.height, args.width,
         device="cpu",
@@ -479,7 +468,6 @@ def onnx_to_tflite(onnx_path: pathlib.Path, args, workdir: pathlib.Path) -> path
         non_verbose=not args.verbose,
     )
 
-    # onnx2tf writes a .tflite file inside tflite_dir.
     tflite_files = list(tflite_dir.glob("*.tflite"))
     if not tflite_files:
         log.error(
@@ -523,7 +511,6 @@ def apply_quantization(savedmodel_dir: pathlib.Path, args, workdir: pathlib.Path
 
     elif args.quantization == "int8_dynamic":
         converter.optimizations = [tf.lite.Optimize.DEFAULT]
-        # Dynamic range quantisation — no calibration data required.
 
     elif args.quantization == "int8_full":
         if not args.representative_data:
@@ -599,9 +586,8 @@ def validate_tflite(tflite_path: pathlib.Path, args):
              output_details[0]["shape"],
              output_details[0]["dtype"])
 
-    # Feed a dummy input (NHWC layout — as expected by TFLite).
     dtype = input_details[0]["dtype"]
-    shape = input_details[0]["shape"]         # e.g. [1, H, W, C]
+    shape = input_details[0]["shape"]
     dummy = np.zeros(shape, dtype=dtype)
     interpreter.set_tensor(input_details[0]["index"], dummy)
     interpreter.invoke()
