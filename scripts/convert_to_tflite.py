@@ -75,9 +75,6 @@ import tempfile
 
 import numpy as np
 
-# ---------------------------------------------------------------------------
-# Logging
-# ---------------------------------------------------------------------------
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -85,10 +82,6 @@ logging.basicConfig(
 )
 log = logging.getLogger("convert_to_tflite")
 
-
-# ---------------------------------------------------------------------------
-# CLI argument definition
-# ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="convert_to_tflite",
@@ -97,7 +90,6 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=__doc__,
     )
 
-    # --- I/O ----------------------------------------------------------------
     io = p.add_argument_group("I/O paths")
     io.add_argument(
         "-i", "--input",
@@ -126,7 +118,6 @@ def build_parser() -> argparse.ArgumentParser:
              "(unless --keep-intermediate is set).",
     )
 
-    # --- Input tensor -------------------------------------------------------
     tensor = p.add_argument_group("Input tensor shape  [N, C, H, W]")
     tensor.add_argument(
         "-H", "--height",
@@ -157,32 +148,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Batch size used for the ONNX dummy input (default: 1).",
     )
 
-    # --- Model loading ------------------------------------------------------
     model_grp = p.add_argument_group(
-        "Model loading  (only needed when --input is a state-dict checkpoint)"
+        "Model loading  (required when --input is a state-dict checkpoint)"
+    )
+    model_grp.add_argument(
+        "--arch",
+        metavar="PY_FILE",
+        default=None,
+        help="Path to the architecture spec file (e.g. models/archs/efficientnet_b3.py). "
+             "The file must expose a build_model() function that returns an un-loaded model. "
+             "If omitted, the script tries to auto-discover "
+             "models/archs/<weight-stem>.py from the --input filename.",
     )
     model_grp.add_argument(
         "--model-module",
         metavar="MODULE",
         default=None,
-        help='Python module path that contains the model class, e.g. "custom.models.pose_net". '
-             "The script adds the repo root to sys.path automatically.",
+        help="[Legacy] Python module path containing the model class, "
+             'e.g. "custom.models.pose_net". '
+             "Use --arch instead when working with models/archs/.",
     )
     model_grp.add_argument(
         "--model-class",
         metavar="CLASS",
         default=None,
-        help='Class name inside --model-module, e.g. "PoseNet".',
+        help="[Legacy] Class name inside --model-module.",
     )
     model_grp.add_argument(
         "--model-kwargs",
         metavar="JSON",
         default="{}",
-        help="JSON string of keyword arguments passed to the model constructor, "
+        help="[Legacy] JSON kwargs passed to the model constructor. "
              'e.g. \'{"num_keypoints": 17}\'.',
     )
 
-    # --- ONNX export --------------------------------------------------------
     onnx_grp = p.add_argument_group("ONNX export options")
     onnx_grp.add_argument(
         "--opset",
@@ -202,7 +201,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Export ONNX with dynamic batch/spatial axes (useful for variable-size input).",
     )
 
-    # --- Quantisation -------------------------------------------------------
     quant = p.add_argument_group("Quantisation")
     quant.add_argument(
         "-q", "--quantization",
@@ -232,7 +230,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of images to use from --representative-data (default: 100).",
     )
 
-    # --- Misc ---------------------------------------------------------------
+
     p.add_argument(
         "--validate",
         action="store_true",
@@ -247,11 +245,75 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-# ---------------------------------------------------------------------------
-# Step 1: Load PyTorch model
-# ---------------------------------------------------------------------------
+def _add_repo_root_to_path():
+    """Add the repository root to sys.path so package imports work."""
+    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+
+def _load_via_arch_spec(pth_path: pathlib.Path, arch_path: pathlib.Path):
+    """
+    Load a model using an architecture spec file.
+
+    The spec file must expose a ``build_model()`` function that returns an
+    un-weighted model instance.  Weights are then loaded from *pth_path*.
+
+    Args:
+        pth_path  : Path to the .pth state-dict file.
+        arch_path : Path to the architecture spec .py file.
+
+    Returns:
+        Model in eval() mode with weights loaded.
+    """
+    import torch
+
+    if not arch_path.exists():
+        log.error("Architecture spec file not found: %s", arch_path)
+        log.error(
+            "Create models/archs/<name>.py with a build_model() function, "
+            "or use --model-module / --model-class instead."
+        )
+        sys.exit(1)
+
+    _add_repo_root_to_path()
+
+    # Dynamically load the arch spec file as a module.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_arch_spec", arch_path)
+    arch_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(arch_mod)
+
+    if not hasattr(arch_mod, "build_model"):
+        log.error(
+            "Arch spec file '%s' must define a build_model() function.", arch_path
+        )
+        sys.exit(1)
+
+    log.info("Building model from arch spec: %s", arch_path)
+    model = arch_mod.build_model()
+
+    # Load weights.
+    state = torch.load(pth_path, map_location="cpu", weights_only=True)
+    if isinstance(state, dict):
+        # Handle common checkpoint wrappers.
+        if "model" in state:
+            state = state["model"]
+        elif "state_dict" in state:
+            state = state["state_dict"]
+    model.load_state_dict(state)
+    log.info("Weights loaded from: %s", pth_path)
+    return model
+
+
 def load_pytorch_model(args):
-    """Return a PyTorch model in eval mode."""
+    """Return a PyTorch model in eval mode.
+
+    Resolution order:
+      1. Full model (torch.save(model, …)) — no extra args needed.
+      2. --arch  → auto or explicit arch spec file  → build_model() + state dict.
+      3. --model-module / --model-class  → legacy path.
+    """
     import torch
 
     pth_path = pathlib.Path(args.input).resolve()
@@ -261,51 +323,68 @@ def load_pytorch_model(args):
 
     log.info("Loading PyTorch model from: %s", pth_path)
 
-    # Try loading as a full serialised model first.
+    # ── 1. Try full-model load ──────────────────────────────────────────── #
     try:
-        model = torch.load(pth_path, map_location="cpu", weights_only=False)
-        if isinstance(model, dict):
+        obj = torch.load(pth_path, map_location="cpu", weights_only=False)
+        if isinstance(obj, dict):
             raise ValueError("Loaded object is a dict — treating as state dict.")
-        log.info("Loaded as a full model: %s", type(model).__name__)
-    except Exception as full_err:  # noqa: BLE001
-        log.debug("Full-model load failed (%s). Trying state-dict path …", full_err)
+        log.info("Loaded as a full serialised model: %s", type(obj).__name__)
+        obj.eval()
+        return obj
+    except Exception as full_err:
+        log.debug("Full-model load did not succeed (%s). Falling back …", full_err)
 
-        # State-dict path: need --model-module and --model-class.
-        if not args.model_module or not args.model_class:
-            log.error(
-                "The .pth file appears to be a state dict.  "
-                "Provide --model-module and --model-class to load it."
-            )
-            sys.exit(1)
+    # ── 2. Arch-spec path (preferred for models/ structure) ─────────────── #
+    # Resolve arch file: explicit --arch > auto-discover from weight stem.
+    if args.arch:
+        arch_path = pathlib.Path(args.arch).resolve()
+    else:
+        # Auto-discover: models/weights/efficientnet_b3.pth
+        #              → models/archs/efficientnet_b3.py
+        repo_root   = pathlib.Path(__file__).resolve().parents[1]
+        weight_stem = pth_path.stem                          # e.g. efficientnet_b3
+        arch_path   = repo_root / "models" / "archs" / f"{weight_stem}.py"
+        if arch_path.exists():
+            log.info("Auto-discovered arch spec: %s", arch_path)
+        else:
+            arch_path = None
 
-        # Add the repo root to sys.path so relative imports work.
-        repo_root = pathlib.Path(__file__).resolve().parents[1]
-        if str(repo_root) not in sys.path:
-            sys.path.insert(0, str(repo_root))
+    if arch_path is not None:
+        model = _load_via_arch_spec(pth_path, arch_path)
+        model.eval()
+        return model
 
+    # ── 3. Legacy --model-module / --model-class path ────────────────────── #
+    if args.model_module and args.model_class:
+        _add_repo_root_to_path()
         import json
-
         kwargs = json.loads(args.model_kwargs)
         mod = importlib.import_module(args.model_module)
         cls = getattr(mod, args.model_class)
         model = cls(**kwargs)
-
         state = torch.load(pth_path, map_location="cpu", weights_only=True)
-        # Handle common checkpoint wrappers.
         if "model" in state:
             state = state["model"]
         elif "state_dict" in state:
             state = state["state_dict"]
         model.load_state_dict(state)
         log.info("Loaded state dict into %s", args.model_class)
+        model.eval()
+        return model
 
-    model.eval()
-    return model
+    # ── Nothing worked ───────────────────────────────────────────────────── #
+    log.error(
+        "Cannot load '%s': it appears to be a state dict, but no arch spec "
+        "was found or provided.\n"
+        "Options:\n"
+        "  1. Create  models/archs/%s.py  with a build_model() function  "
+        "(auto-discovered by naming convention).\n"
+        "  2. Pass    --arch models/archs/<name>.py\n"
+        "  3. Pass    --model-module <module> --model-class <Class>",
+        pth_path.name, pth_path.stem,
+    )
+    sys.exit(1)
 
-
-# ---------------------------------------------------------------------------
-# Step 2: Export to ONNX
-# ---------------------------------------------------------------------------
 def export_to_onnx(model, args, workdir: pathlib.Path) -> pathlib.Path:
     """Export the PyTorch model to ONNX and (optionally) simplify it."""
     import torch
@@ -346,7 +425,6 @@ def export_to_onnx(model, args, workdir: pathlib.Path) -> pathlib.Path:
     if args.no_simplify:
         return onnx_path
 
-    # Simplify the ONNX graph to reduce redundant ops.
     try:
         import onnx
         from onnxsim import simplify
@@ -369,10 +447,6 @@ def export_to_onnx(model, args, workdir: pathlib.Path) -> pathlib.Path:
         )
         return onnx_path
 
-
-# ---------------------------------------------------------------------------
-# Step 3: ONNX → TFLite  (via onnx2tf)
-# ---------------------------------------------------------------------------
 def onnx_to_tflite(onnx_path: pathlib.Path, args, workdir: pathlib.Path) -> pathlib.Path:
     """
     Convert ONNX → TFLite using onnx2tf.
@@ -418,12 +492,8 @@ def onnx_to_tflite(onnx_path: pathlib.Path, args, workdir: pathlib.Path) -> path
     raw_tflite = tflite_files[0]
     log.info("onnx2tf produced: %s", raw_tflite)
 
-    # If no quantisation is requested, return the FP32 TFLite directly.
     if args.quantization == "none":
         return raw_tflite
-
-    # Otherwise, apply quantisation via tf.lite.TFLiteConverter on the
-    # SavedModel that onnx2tf also emits alongside the .tflite.
     saved_model_paths = list(tflite_dir.glob("*/saved_model.pb"))
     if saved_model_paths:
         sm_dir = saved_model_paths[0].parent
@@ -438,10 +508,6 @@ def onnx_to_tflite(onnx_path: pathlib.Path, args, workdir: pathlib.Path) -> path
 
     return apply_quantization(sm_dir, args, workdir)
 
-
-# ---------------------------------------------------------------------------
-# Step 4: Quantisation (applied on top of the SavedModel from onnx2tf)
-# ---------------------------------------------------------------------------
 def apply_quantization(savedmodel_dir: pathlib.Path, args, workdir: pathlib.Path) -> pathlib.Path:
     """Apply FP16 / INT8 quantisation using tf.lite.TFLiteConverter."""
     import tensorflow as tf
@@ -513,10 +579,6 @@ def _make_representative_dataset(args):
 
     return generator
 
-
-# ---------------------------------------------------------------------------
-# Step 5: Validate the output TFLite model
-# ---------------------------------------------------------------------------
 def validate_tflite(tflite_path: pathlib.Path, args):
     """Run a dummy inference on the TFLite model to confirm it loads correctly."""
     import tensorflow as tf
@@ -547,10 +609,6 @@ def validate_tflite(tflite_path: pathlib.Path, args):
     output = interpreter.get_tensor(output_details[0]["index"])
     log.info("  Dummy inference ✓  Output shape: %s", output.shape)
 
-
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -558,7 +616,6 @@ def main():
     if args.verbose:
         log.setLevel(logging.DEBUG)
 
-    # ---- Resolve working directory ----------------------------------------
     cleanup_workdir = False
     if args.workdir:
         workdir = pathlib.Path(args.workdir).resolve()
@@ -569,26 +626,17 @@ def main():
 
     log.debug("Working directory: %s", workdir)
 
-    # ---- Resolve output path -----------------------------------------------
     output_path = pathlib.Path(args.output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     try:
-        # Step 1 — Load PyTorch model
         model = load_pytorch_model(args)
-
-        # Step 2 — Export to ONNX (+ optional simplification)
         onnx_path = export_to_onnx(model, args, workdir)
-
-        # Step 3 — ONNX → TFLite  (handles NCHW → NHWC internally)
         tflite_path = onnx_to_tflite(onnx_path, args, workdir)
-
-        # Step 4 — Copy final TFLite to the user-specified destination
         shutil.copy2(tflite_path, output_path)
         size_mb = output_path.stat().st_size / 1e6
-        log.info("✅  TFLite model written to: %s  (%.2f MB)", output_path, size_mb)
+        log.info("TFLite model written to: %s  (%.2f MB)", output_path, size_mb)
 
-        # Step 5 — Optional validation
         if args.validate:
             validate_tflite(output_path, args)
 
