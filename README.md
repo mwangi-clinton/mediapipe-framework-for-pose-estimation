@@ -72,7 +72,96 @@ Place model files (`.tflite`, `.pb`, etc.) under `models/`. Large model files sh
 
 ---
 
+## Scripts
+
+### `scripts/convert_to_tflite.py` — PyTorch → TFLite Converter
+
+Converts a PyTorch pose-estimation model (`.pth`) to the TFLite format required by MediaPipe.
+
+**Conversion pipeline:**
+```
+.pth  ──[torch.onnx.export]──►  .onnx
+                                    │
+                        [onnx-simplifier]
+                                    │
+              [onnx2tf]  ◄── handles NCHW→NHWC automatically
+                                    │
+                             .tflite  (FP32 / FP16 / INT8)
+```
+
+> **Why onnx2tf?**  Unlike the legacy `onnx-tf` tool, `onnx2tf` natively resolves the NCHW (PyTorch) → NHWC (TFLite) layout mismatch without inserting costly `Transpose` operations between every layer.
+
+#### Install dependencies
+
+```bash
+source ~/main-venv/bin/activate
+pip install -r scripts/requirements_convert.txt
+```
+
+#### Usage
+
+```bash
+# FP32 (no quantisation)
+python scripts/convert_to_tflite.py \
+    --input  models/pose_model.pth \
+    --output models/pose_model.tflite \
+    --height 256 --width 256
+
+# FP16 quantisation (smaller model, same hardware support)
+python scripts/convert_to_tflite.py \
+    --input  models/pose_model.pth \
+    --output models/pose_model_fp16.tflite \
+    --height 256 --width 256 \
+    --quantization fp16
+
+# INT8 dynamic-range quantisation (no calibration data needed)
+python scripts/convert_to_tflite.py \
+    --input  models/pose_model.pth \
+    --output models/pose_model_int8.tflite \
+    --height 256 --width 256 \
+    --quantization int8_dynamic
+
+# INT8 full-integer quantisation (fastest on MCU/TPU — needs calibration images)
+python scripts/convert_to_tflite.py \
+    --input  models/pose_model.pth \
+    --output models/pose_model_int8_full.tflite \
+    --height 256 --width 256 \
+    --quantization int8_full \
+    --representative-data /path/to/calibration/images/
+
+# State-dict checkpoint (supply model class)
+python scripts/convert_to_tflite.py \
+    --input  models/pose_state_dict.pth \
+    --output models/pose_model.tflite \
+    --height 256 --width 256 \
+    --model-module custom.models.pose_net \
+    --model-class  PoseNet
+```
+
+#### Key flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--input` / `-i` | — | Path to `.pth` model file (**required**) |
+| `--output` / `-o` | — | Destination `.tflite` path (**required**) |
+| `--height` / `-H` | — | Input image height in pixels (**required**) |
+| `--width` / `-W` | — | Input image width in pixels (**required**) |
+| `--channels` / `-c` | `3` | Number of input channels (RGB = 3) |
+| `--batch-size` / `-b` | `1` | Batch size for ONNX export |
+| `--quantization` / `-q` | `none` | `none` \| `fp16` \| `int8_dynamic` \| `int8_full` |
+| `--representative-data` | — | Dir of calibration images (for `int8_full`) |
+| `--opset` | `17` | ONNX opset version |
+| `--dynamic-axes` | off | Export with dynamic batch/spatial axes |
+| `--no-simplify` | off | Skip onnx-simplifier step |
+| `--validate` | off | Run a dummy inference on the output model |
+| `--keep-intermediate` | off | Keep ONNX / SavedModel intermediate files |
+| `--model-module` | — | Python module path (for state-dict checkpoints) |
+| `--model-class` | — | Class name inside `--model-module` |
+| `-v` / `--verbose` | off | Enable debug output |
+
+---
+
 ## Acknowledgements
 
 - [Google MediaPipe](https://github.com/google-ai-edge/mediapipe) — the underlying graph framework.
-
+- [onnx2tf](https://github.com/PINTO0309/onnx2tf) — ONNX → TFLite converter with native NCHW→NHWC handling.
