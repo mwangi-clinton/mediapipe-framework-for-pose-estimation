@@ -1,0 +1,56 @@
+# Pose Estimation Graph
+# ---------------------------------------------------------------------------
+# This is the top-level MediaPipe graph proto for the custom pose estimation
+# pipeline.  Replace / extend the node definitions below as you build out
+# your preprocessing, inference, and postprocessing calculators.
+# ---------------------------------------------------------------------------
+
+# Input: raw image frames from a video source or camera.
+input_stream: "input_video"
+
+# Output: annotated frames + detected pose landmarks.
+output_stream: "output_video"
+output_stream: "pose_landmarks"
+
+# ---------------------------------------------------------------------------
+# Node 1 — Preprocessing
+# Resize / normalise the input frame before inference.
+# Replace 'PreprocessingCalculator' with your actual calculator name once
+# //custom/calculators/preprocessing is implemented.
+# ---------------------------------------------------------------------------
+node {
+  calculator: "PreprocessingCalculator"
+  input_stream: "IMAGE:input_video"
+  output_stream: "IMAGE:preprocessed_frame"
+}
+
+# ---------------------------------------------------------------------------
+# Node 2 — Pose Inference
+# Run the pose estimation model via TFLite / TF inference calculator.
+# Replace 'PoseInferenceCalculator' with your actual calculator name once
+# //custom/calculators/pose_inference is implemented.
+# ---------------------------------------------------------------------------
+node {
+  calculator: "PoseInferenceCalculator"
+  input_stream: "IMAGE:preprocessed_frame"
+  output_stream: "LANDMARKS:raw_landmarks"
+  node_options: {
+    [type.googleapis.com/mediapipe.PoseInferenceCalculatorOptions] {
+      model_path: "models/pose_model.tflite"
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Node 3 — Postprocessing
+# Decode / filter raw landmarks and render them on the output frame.
+# Replace 'PostprocessingCalculator' with your actual calculator name once
+# //custom/calculators/postprocessing is implemented.
+# ---------------------------------------------------------------------------
+node {
+  calculator: "PostprocessingCalculator"
+  input_stream: "IMAGE:preprocessed_frame"
+  input_stream: "LANDMARKS:raw_landmarks"
+  output_stream: "IMAGE:output_video"
+  output_stream: "LANDMARKS:pose_landmarks"
+}

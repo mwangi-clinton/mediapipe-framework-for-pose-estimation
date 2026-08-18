@@ -1,2 +1,42 @@
 *.ipynb_checkpoints
 *.pyc
+__pycache__/
+*.py[cod]
+*.egg-info/
+.env
+.venv/
+
+# Bazel build artifacts
+bazel-*
+.bazelrc.user
+
+# Compiled binaries
+*.o
+*.a
+*.so
+*.dylib
+*.out
+
+# MediaPipe / TensorFlow model artifacts (large files — use Git LFS or DVC)
+*.tflite
+*.pb
+*.onnx
+*.pth
+*.pt
+*.h5
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Experiment outputs
+experiments/runs/
+experiments/outputs/
+experiments/wandb/
