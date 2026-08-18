@@ -1,56 +1,58 @@
-# Pose Estimation Graph
-# ---------------------------------------------------------------------------
-# This is the top-level MediaPipe graph proto for the custom pose estimation
-# pipeline.  Replace / extend the node definitions below as you build out
-# your preprocessing, inference, and postprocessing calculators.
-# ---------------------------------------------------------------------------
+# MediaPipe graph that performs pose estimation using a custom TFLite model.
 
-# Input: raw image frames from a video source or camera.
-input_stream: "input_video"
+input_stream: "IMAGE:input_video"
 
-# Output: annotated frames + detected pose landmarks.
-output_stream: "output_video"
-output_stream: "pose_landmarks"
+output_stream: "IMAGE:output_video"
 
-# ---------------------------------------------------------------------------
-# Node 1 — Preprocessing
-# Resize / normalise the input frame before inference.
-# Replace 'PreprocessingCalculator' with your actual calculator name once
-# //custom/calculators/preprocessing is implemented.
-# ---------------------------------------------------------------------------
 node {
-  calculator: "PreprocessingCalculator"
-  input_stream: "IMAGE:input_video"
-  output_stream: "IMAGE:preprocessed_frame"
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:pose_landmarks"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
 }
 
-# ---------------------------------------------------------------------------
-# Node 2 — Pose Inference
-# Run the pose estimation model via TFLite / TF inference calculator.
-# Replace 'PoseInferenceCalculator' with your actual calculator name once
-# //custom/calculators/pose_inference is implemented.
-# ---------------------------------------------------------------------------
 node {
-  calculator: "PoseInferenceCalculator"
-  input_stream: "IMAGE:preprocessed_frame"
-  output_stream: "LANDMARKS:raw_landmarks"
+  calculator: "FullImageRectCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  output_stream: "NORM_RECTS:crop_rects"
+}
+
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:crop_rects"
+  output_stream: "TENSORS:input_tensors"
+  output_stream: "CENTERS:centers"
+  output_stream: "SCALES:scales"
+}
+
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:input_tensors"
+  output_stream: "TENSORS:heatmap_tensors"
   node_options: {
-    [type.googleapis.com/mediapipe.PoseInferenceCalculatorOptions] {
-      model_path: "models/pose_model.tflite"
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/efficientnet_b0.tflite"
+      delegate { xnnpack {} }
     }
   }
 }
 
-# ---------------------------------------------------------------------------
-# Node 3 — Postprocessing
-# Decode / filter raw landmarks and render them on the output frame.
-# Replace 'PostprocessingCalculator' with your actual calculator name once
-# //custom/calculators/postprocessing is implemented.
-# ---------------------------------------------------------------------------
 node {
-  calculator: "PostprocessingCalculator"
-  input_stream: "IMAGE:preprocessed_frame"
-  input_stream: "LANDMARKS:raw_landmarks"
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:heatmap_tensors"
+  input_stream: "CENTERS:centers"
+  input_stream: "SCALES:scales"
+  output_stream: "POSE_LANDMARKS:pose_landmarks"
+}
+
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "POSE_LANDMARKS:pose_landmarks"
   output_stream: "IMAGE:output_video"
-  output_stream: "LANDMARKS:pose_landmarks"
 }
