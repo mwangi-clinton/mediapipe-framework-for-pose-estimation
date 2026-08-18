@@ -1,21 +1,24 @@
 # applications/pose_estimation/BUILD
-#
-# Build target for the pose estimation application binary.
+
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 
 package(default_visibility = ["//visibility:public"])
 
 cc_binary(
-    name = "pose_estimation_main",
-    srcs = ["main.cc"],
+    name = "pose_estimation_app",
+    srcs = ["demo_run_graph_main.cc"],
     deps = [
-        "//custom/calculators/pose_inference:pose_inference_calculator",
-        "//custom/calculators/preprocessing:preprocessing_calculator",
-        "//custom/calculators/postprocessing:postprocessing_calculator",
-        "@mediapipe//mediapipe/framework:calculator_framework",
-        "@mediapipe//mediapipe/framework/formats:image_frame",
-        "@mediapipe//mediapipe/framework/port:file_helpers",
-        "@mediapipe//mediapipe/framework/port:parse_text_proto",
-        "@mediapipe//mediapipe/framework/port:status",
+        "//custom/graphs:pose_estimation_graph",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:image_frame_opencv",
+        "//mediapipe/framework/port:file_helpers",
+        "//mediapipe/framework/port:opencv_highgui",
+        "//mediapipe/framework/port:opencv_imgproc",
+        "//mediapipe/framework/port:opencv_video",
+        "//mediapipe/framework/port:parse_text_proto",
+        "//mediapipe/framework/port:status",
+        "//mediapipe/util:resource_util",
         "@com_google_absl//absl/flags:flag",
         "@com_google_absl//absl/flags:parse",
         "@com_google_absl//absl/log:absl_log",
