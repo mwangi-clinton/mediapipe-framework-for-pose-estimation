@@ -26,9 +26,9 @@ from models.archs.hpe_model import HPEModel
 MODEL_CONFIG = {
     "backbone_name"  : "efficientnet",
     "model_arch_type": "b3",
-    "model_arch_size": "small",   # unused for EfficientNet, kept for API consistency
+    "model_arch_size": "small",
     "num_keypoints"  : 17,
-    "pretrained"     : False,     # weights are loaded from the .pth file; no ImageNet init
+    "pretrained"     : False,
     "out_size"       : (64, 48),
     "use_cbam"       : False,
 }

@@ -117,6 +117,6 @@ class CBAM(nn.Module):
         Returns:
             Recalibrated feature map (N, C, H, W)
         """
-        x = x * self.channel_attn(x)   # channel-wise scaling
-        x = x * self.spatial_attn(x)   # spatial scaling
+        x = x * self.channel_attn(x)
+        x = x * self.spatial_attn(x)
         return x

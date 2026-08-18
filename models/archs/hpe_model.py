@@ -38,24 +38,14 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# Local CBAM import (same package)
-from models.archs.cbam import CBAM
 
-# ---------------------------------------------------------------------------
-# Public output type
-# ---------------------------------------------------------------------------
+from models.archs.cbam import CBAM
 KeypointOutput = namedtuple("KeypointOutput", ["heatmaps"])
 
-# ---------------------------------------------------------------------------
-# Logger
-# ---------------------------------------------------------------------------
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-
-# ---------------------------------------------------------------------------
-# Building blocks
-# ---------------------------------------------------------------------------
 
 class ConvBlock(nn.Module):
     """
@@ -154,10 +144,6 @@ class SRUpsample(nn.Module):
         return x
 
 
-# ---------------------------------------------------------------------------
-# HPEModel
-# ---------------------------------------------------------------------------
-
 class HPEModel(nn.Module):
     """
     Human Pose Estimation Model with plug-and-play backbone.
@@ -199,9 +185,6 @@ class HPEModel(nn.Module):
             backbone_name, model_arch_size, model_arch_type, num_keypoints, pretrained,
         )
 
-        # ------------------------------------------------------------------ #
-        #  Backbone selection                                                  #
-        # ------------------------------------------------------------------ #
         if backbone_name == "resnet50":
             from torchvision.models import resnet50, ResNet50_Weights
             weights = ResNet50_Weights.DEFAULT if pretrained else None
@@ -328,9 +311,7 @@ class HPEModel(nn.Module):
         else:
             raise NotImplementedError(f"Backbone '{backbone_name}' is not implemented.")
 
-        # ------------------------------------------------------------------ #
-        #  Head                                                                #
-        # ------------------------------------------------------------------ #
+
         self.channel_reduce = ConvBlock(feature_dim, 256)
 
         self.cbam: Optional[CBAM] = CBAM(channels=256, r=16) if use_cbam else None
@@ -348,9 +329,6 @@ class HPEModel(nn.Module):
         )
         logger.info("HPEModel head initialised — num_keypoints=%d, out_size=%s", num_keypoints, out_size)
 
-    # ---------------------------------------------------------------------- #
-    #  Forward                                                                 #
-    # ---------------------------------------------------------------------- #
     def forward(self, x: torch.Tensor) -> KeypointOutput:
         """
         Args:
@@ -364,7 +342,6 @@ class HPEModel(nn.Module):
 
         x = self.backbone(x)
 
-        # HRNet returns a list of multi-scale feature maps; use the first.
         if isinstance(x, list):
             logger.debug("HRNet multi-scale output — using stage 0, shape: %s", x[0].shape)
             x = x[0]
