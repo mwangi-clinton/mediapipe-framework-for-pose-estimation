@@ -22,7 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "mediapipe/framework/calculator_framework.h"
-#include "mediapipe/framework/formats/detection.pb.h"
+#include "mediapipe/framework/formats/rect.pb.h"
 #include "mediapipe/framework/formats/image_frame.h"
 #include "mediapipe/framework/formats/image_frame_opencv.h"
 #include "mediapipe/framework/formats/tensor.h"
@@ -35,7 +35,7 @@ namespace dsail {
 
 namespace {
 constexpr char kImageTag[]        = "IMAGE";
-constexpr char kDetectionsTag[]   = "DETECTIONS";
+constexpr char kNormRectsTag[]    = "NORM_RECTS";
 constexpr char kTensorsTag[]      = "TENSORS";
 constexpr char kCentersTag[]      = "CENTERS";
 constexpr char kScalesTag[]       = "SCALES";
@@ -51,8 +51,8 @@ absl::Status UDPPreprocessingCalculator::GetContract(
     mediapipe::CalculatorContract* cc) {
   cc->Inputs().Tag(kImageTag).Set<mediapipe::ImageFrame>();
   cc->Inputs()
-      .Tag(kDetectionsTag)
-      .Set<std::vector<mediapipe::Detection>>();
+      .Tag(kNormRectsTag)
+      .Set<std::vector<mediapipe::NormalizedRect>>();
 
   // Output streams
   cc->Outputs().Tag(kTensorsTag).Set<std::vector<mediapipe::Tensor>>();
@@ -93,25 +93,25 @@ absl::Status UDPPreprocessingCalculator::Open(
 absl::Status UDPPreprocessingCalculator::Process(
     mediapipe::CalculatorContext* cc) {
   if (cc->Inputs().Tag(kImageTag).IsEmpty() ||
-      cc->Inputs().Tag(kDetectionsTag).IsEmpty()) {
+      cc->Inputs().Tag(kNormRectsTag).IsEmpty()) {
     ABSL_DLOG(WARNING) << "UDPPreprocessingCalculator: empty input packet.";
     return absl::OkStatus();
   }
 
   const auto& image_frame =
       cc->Inputs().Tag(kImageTag).Get<mediapipe::ImageFrame>();
-  const auto& detections =
+  const auto& rects =
       cc->Inputs()
-          .Tag(kDetectionsTag)
-          .Get<std::vector<mediapipe::Detection>>();
+          .Tag(kNormRectsTag)
+          .Get<std::vector<mediapipe::NormalizedRect>>();
 
   cv::Mat frame = mediapipe::formats::MatView(&image_frame);
   const int img_h = frame.rows;
   const int img_w = frame.cols;
-  const int N = static_cast<int>(detections.size());
+  const int N = static_cast<int>(rects.size());
 
   if (N == 0) {
-    ABSL_DLOG(INFO) << "UDPPreprocessingCalculator: no detections, "
+    ABSL_DLOG(INFO) << "UDPPreprocessingCalculator: no rects, "
                        "emitting empty outputs.";
     cc->Outputs()
         .Tag(kTensorsTag)
@@ -142,26 +142,21 @@ absl::Status UDPPreprocessingCalculator::Process(
   scales_out->reserve(N * 2);
 
   for (int i = 0; i < N; ++i) {
-    const auto& det = detections[i];
+    const auto& rect = rects[i];
 
-    RET_CHECK(det.location_data().has_relative_bounding_box())
-        << "Detection " << i << " lacks RelativeBoundingBox.";
-
-    const auto& rbb = det.location_data().relative_bounding_box();
-
-    float x1_f = rbb.xmin() * img_w;
-    float y1_f = rbb.ymin() * img_h;
-    float w_f  = rbb.width() * img_w;
-    float h_f  = rbb.height() * img_h;
+    float cx_f = rect.x_center() * img_w;
+    float cy_f = rect.y_center() * img_h;
+    float w_f  = rect.width() * img_w;
+    float h_f  = rect.height() * img_h;
+    float x1_f = cx_f - w_f / 2.0f;
+    float y1_f = cy_f - h_f / 2.0f;
     float x2_f = x1_f + w_f;
     float y2_f = y1_f + h_f;
 
-    float cx = x1_f + w_f * 0.5f;
-    float cy = y1_f + h_f * 0.5f;
     float sx = w_f / 200.0f;
     float sy = h_f / 200.0f;
-    centers_out->push_back(cx);
-    centers_out->push_back(cy);
+    centers_out->push_back(cx_f);
+    centers_out->push_back(cy_f);
     scales_out->push_back(sx);
     scales_out->push_back(sy);
 
@@ -172,8 +167,8 @@ absl::Status UDPPreprocessingCalculator::Process(
     int y2 = std::min(img_h, static_cast<int>(std::round(y2_f)));
 
     if (x2 <= x1 || y2 <= y1) {
-      ABSL_LOG(WARNING) << "Detection " << i
-                        << " bbox collapsed after clamping: ("
+      ABSL_LOG(WARNING) << "Rect " << i
+                        << " collapsed after clamping: ("
                         << x1 << "," << y1 << ")-(" << x2 << "," << y2
                         << "). Filling with zeros.";
       std::fill(batch_data + i * H * W * C,

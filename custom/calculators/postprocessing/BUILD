@@ -34,3 +34,17 @@ cc_library(
         "//mediapipe/framework/port:status",
     ],
 )
+
+cc_library(
+    name = "pose_renderer_calculator",
+    srcs = ["pose_renderer_calculator.cc"],
+    alwayslink = 1,
+    deps = [
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:image_frame_opencv",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/port:opencv_imgproc",
+        "//mediapipe/framework/port:ret_check",
+    ],
+)
