@@ -1,17 +1,36 @@
 # custom/calculators/postprocessing/BUILD
-#
-# Build target for the custom postprocessing calculator.
+
+load("@rules_cc//cc:defs.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])
 
-# cc_library(
-#     name = "postprocessing_calculator",
-#     srcs = ["postprocessing_calculator.cc"],
-#     hdrs = ["postprocessing_calculator.h"],
-#     deps = [
-#         "@mediapipe//mediapipe/framework:calculator_framework",
-#         "@mediapipe//mediapipe/framework/formats:image_frame",
-#         "@mediapipe//mediapipe/framework/formats:landmark_cc_proto",
-#         "@mediapipe//mediapipe/framework/port:opencv_core_inc",
-#     ],
-# )
+cc_library(
+    name = "keypoint_utils",
+    srcs = ["keypoint_utils.cc"],
+    hdrs = ["keypoint_utils.h"],
+    deps = [
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "//mediapipe/framework/port:opencv_imgproc",
+    ],
+)
+
+cc_library(
+    name = "keypoint_decoding_calculator",
+    srcs = ["keypoint_decoding_calculator.cc"],
+    hdrs = ["keypoint_decoding_calculator.h"],
+    alwayslink = 1,
+    deps = [
+        ":keypoint_utils",
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:ret_check",
+        "//mediapipe/framework/port:status",
+    ],
+)
