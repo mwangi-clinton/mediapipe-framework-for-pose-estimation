@@ -1,44 +1,14 @@
 # Pose Estimation Pipeline
 
-A custom **MediaPipe C++ pipeline** for human pose estimation, developed at [DeKUT-DSAIL](https://github.com/DeKUT-DSAIL). The project uses Google's [MediaPipe framework](https://github.com/google-ai-edge/mediapipe) as an upstream submodule and builds custom calculators, graphs, and models on top of it.
+![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
+![TensorFlow](https://img.shields.io/badge/TensorFlow-FF6F00?style=flat-square&logo=tensorflow&logoColor=white)
+
+A custom **MediaPipe C++ pipeline** for human pose estimation. The project uses Google's [MediaPipe framework](https://github.com/google-ai-edge/mediapipe) as an upstream submodule and builds custom calculators, graphs, and models on top of it.
 
 ---
 
-## Repository Structure
-
-```
-mediapipe-framework-for-pose-estimation/
-│
-├── mediapipe/                     ← upstream MediaPipe source (git submodule)
-│
-├── models/                        ← trained / exported pose models (.tflite, .pb, …)
-│
-├── custom/
-│   ├── calculators/
-│   │   ├── pose_inference/        ← TFLite / TF inference calculator
-│   │   ├── preprocessing/         ← image normalisation / resizing calculator
-│   │   └── postprocessing/        ← landmark decoding & rendering calculator
-│   └── graphs/
-│       └── pose_estimation.pbtxt  ← MediaPipe graph definition
-│
-├── applications/
-│   └── pose_estimation/
-│       ├── main.cc                ← C++ runner entry point
-│       └── BUILD                  ← Bazel build target
-│
-├── experiments/                   ← ad-hoc notebooks and experiment scripts
-├── tests/                         ← unit and integration tests
-├── docs/                          ← design docs, architecture notes
-├── scripts/                       ← helper scripts (data prep, evaluation, …)
-│
-├── BUILD                          ← top-level Bazel BUILD
-├── WORKSPACE                      ← Bazel WORKSPACE (references mediapipe submodule)
-├── .gitignore
-├── README.md
-└── LICENSE.txt
-```
-
----
 
 ## Prerequisites
 
@@ -105,4 +75,4 @@ Place model files (`.tflite`, `.pb`, etc.) under `models/`. Large model files sh
 ## Acknowledgements
 
 - [Google MediaPipe](https://github.com/google-ai-edge/mediapipe) — the underlying graph framework.
-- [DeKUT-DSAIL](https://github.com/DeKUT-DSAIL) — Dedan Kimathi University of Technology, Directorate of Scientific Artificial Intelligence Laboratory.
+
