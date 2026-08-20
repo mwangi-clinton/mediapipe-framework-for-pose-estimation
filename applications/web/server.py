@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
 """
-DSAIL Pose Estimation — Web Server
-===================================
-Serves the web/ directory with the correct MIME types and HTTP headers
-that browsers require to load WebAssembly modules and use the webcam.
-
 Requirements
   • MIME type application/wasm  for .wasm files (browsers refuse to load
     wasm without the correct Content-Type).
@@ -23,28 +18,21 @@ import http.server
 import sys
 import os
 
-# ── Configuration ─────────────────────────────────────────────────────────────
+
 PORT      = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 BIND_ADDR = sys.argv[2]       if len(sys.argv) > 2 else '127.0.0.1'
 
-# Serve from the PROJECT ROOT (two levels up: applications/web/ → applications/ → root).
-# This allows the browser to load:
-#   /applications/web/index.html
-#   /applications/web/wasm/keypoint_decoder.js
-#   /models/weights/efficientnet_b0.tflite
-SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__))  # applications/web/
-APP_DIR     = os.path.dirname(SCRIPT_DIR)                  # applications/
-SERVE_DIR   = os.path.dirname(APP_DIR)                     # project root
 
-# ── Custom handler ────────────────────────────────────────────────────────────
+SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__)) 
+APP_DIR     = os.path.dirname(SCRIPT_DIR)                
+SERVE_DIR   = os.path.dirname(APP_DIR)                   
+
 class WasmHandler(http.server.SimpleHTTPRequestHandler):
     """SimpleHTTPRequestHandler with WASM MIME type and COOP/COEP headers."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=SERVE_DIR, **kwargs)
 
-    # Override guess_type so .wasm files get the correct Content-Type.
-    # Without this, Chromium and Firefox refuse to compile the WASM module.
     extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         '.wasm':    'application/wasm',
@@ -57,7 +45,6 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
     }
 
     def do_GET(self):
-        # Redirect bare root to the web app
         if self.path == '/':
             self.send_response(302)
             self.send_header('Location', '/applications/web/index.html')
@@ -66,10 +53,6 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def end_headers(self):
-        # NOTE: We intentionally do NOT set Cross-Origin-Embedder-Policy here.
-        # COEP requires all sub-resources (including CDN scripts) to send CORP
-        # headers, which tfjs/jsDelivr CDN assets do not. Setting COEP would
-        # block tfjs-tflite from loading its own WASM from the CDN.
         self.send_header('Cache-Control', 'no-cache')
         super().end_headers()
 
@@ -81,21 +64,12 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
         reset  = '\033[0m'
         print(f'  {color}{code}{reset}  {args[0] if args else ""}')
 
-
-# ── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == '__main__':
     os.chdir(SERVE_DIR)
 
-    print()
-    print('  ╔══════════════════════════════════════════════════╗')
-    print('  ║   DSAIL Pose Estimation — Web Server             ║')
-    print('  ╠══════════════════════════════════════════════════╣')
-    print(f'  ║   Serving:  {SERVE_DIR:<38}║')
-    print(f'  ║   App URL:  http://{BIND_ADDR}:{PORT}/applications/web/index.html{"":<8}║')
-    print('  ║                                                  ║')
-    print('  ║   Open the App URL in Chrome or Firefox.         ║')
-    print('  ║   Press Ctrl+C to stop.                          ║')
-    print('  ╚══════════════════════════════════════════════════╝')
+    print(f'  Serving:  {SERVE_DIR}')
+    print(f'  App URL:  http://{BIND_ADDR}:{PORT}/applications/web/index.html')
+    print('  Open the App URL in Chrome or Firefox.')
     print()
 
     with http.server.ThreadingHTTPServer((BIND_ADDR, PORT), WasmHandler) as httpd:

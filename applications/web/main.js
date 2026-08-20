@@ -1,20 +1,3 @@
-// DSAIL Pose Estimation — Browser Demo (main.js)
-//
-// Full browser pipeline — mirrors the native MediaPipe graph exactly:
-//
-//   custom/graphs/pose_estimation.pbtxt
-//   ┌─────────────────────────────────────────────────────────────────────┐
-//   │  FlowLimiterCalculator  (rate limiting — handled by rAF here)       │
-//   │  FullImageRectCalculator→ center=(W/2,H/2), scale=(W/200,H/200)    │
-//   │  UDPPreprocessingCalculator → crop+resize to 192×256, [0,1] float  │
-//   │  InferenceCalculator (TFLite) → heatmaps [1,64,48,17] NHWC         │
-//   │  KeypointDecodingCalculator (DARK-UDP) → landmarks (x,y,score)     │
-//   │  PoseRendererCalculator → skeleton on canvas                        │
-//   └─────────────────────────────────────────────────────────────────────┘
-//
-// The TFLite inference runs inside tfjs-tflite's pre-built WASM module.
-// The keypoint decoding runs inside our Emscripten WASM (keypoint_decoder.wasm).
-
 'use strict';
 
 // ── Constants (must match the native pipeline) ───────────────────────────────
