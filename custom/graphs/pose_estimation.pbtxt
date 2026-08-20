@@ -3,6 +3,7 @@
 input_stream: "IMAGE:input_video"
 
 output_stream: "IMAGE:output_video"
+output_stream: "POSE_LANDMARKS:pose_landmarks"
 
 node {
   calculator: "FlowLimiterCalculator"
