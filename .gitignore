@@ -40,3 +40,7 @@ Thumbs.db
 experiments/runs/
 experiments/outputs/
 experiments/wandb/
+
+
+#Notes
+notes.md
