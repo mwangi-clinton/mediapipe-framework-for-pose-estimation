@@ -13,7 +13,7 @@ const CENTER_Y = FRAME_H / 2;
 const SCALE_X  = FRAME_W / 200;
 const SCALE_Y  = FRAME_H / 200;
 
-const VISIBILITY_THRESHOLD = 0.3;
+const VISIBILITY_THRESHOLD = 0.65;
 
 const POSE_CONNECTIONS = [
   [0, 1], [0, 2], [1, 3], [2, 4],         
@@ -189,6 +189,7 @@ async function main() {
   let lastTime   = performance.now();
   let inferMs    = 0;
   let frameCount = 0;
+  let prevKps    = null;
 
   async function frameLoop() {
     const now = performance.now();
@@ -244,9 +245,35 @@ async function main() {
     // Smooth keypoints 
     const kps = smoothKeypoints(rawKps);
 
+    // Teleportation Check (Anti-Frankenstein Glitch)
+    let isGlitched = false;
+    if (prevKps) {
+      // Use the nose (index 0) to check distance, format is [x, y, score]
+      if (kps[2] > VISIBILITY_THRESHOLD && prevKps[2] > VISIBILITY_THRESHOLD) {
+        const dx = kps[0] - prevKps[0];
+        const dy = kps[1] - prevKps[1];
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        // If the nose moves more than 150 pixels in a single frame (~33ms), it's a glitch
+        if (dist > 150) {
+          isGlitched = true;
+        }
+      }
+    }
+
+    if (isGlitched) {
+      // Reset smoothing so it doesn't lock onto the background person
+      smoothKps.fill(0);
+      prevKps = null;
+    } else {
+      if (!prevKps) prevKps = new Float32Array(NUM_KEYPOINTS * 3);
+      prevKps.set(kps);
+    }
+
     // Render
     displayCtx.drawImage(mirrorCanvas, 0, 0);
-    drawSkeleton(displayCtx, kps);
+    if (!isGlitched) {
+      drawSkeleton(displayCtx, kps);
+    }
 
     requestAnimationFrame(frameLoop);
   }
