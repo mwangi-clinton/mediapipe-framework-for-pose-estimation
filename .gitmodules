@@ -1,3 +1,3 @@
 [submodule "mediapipe"]
 	path = mediapipe
-	url = https://github.com/google-ai-edge/mediapipe
+	url = git@github.com:DeKUT-DSAIL/mediapipe.git
