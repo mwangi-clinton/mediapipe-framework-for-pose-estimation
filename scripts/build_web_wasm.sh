@@ -7,33 +7,55 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Default: $HOME/emsdk  — override with: EMSDK_DIR=/your/path make build-wasm
-EMSDK_DIR="${EMSDK_DIR:-${HOME}/emsdk}"
 SRC="${PROJECT_ROOT}/applications/web/wasm/keypoint_decoder.cpp"
 OUT_DIR="${PROJECT_ROOT}/applications/web/wasm"
-
 
 echo "   Source : ${SRC}"
 echo "   Output : ${OUT_DIR}/keypoint_decoder.{js,wasm}"
 echo ""
 
+# ── Locate em++ ──────────────────────────────────────────────────────────────
+# Priority:
+#   1. em++ already on PATH (user sourced emsdk_env.sh in their shell)
+#   2. EMSDK_DIR env var (set via shell config or: EMSDK_DIR=/path make build-wasm)
+#   3. Auto-discovery: check common install locations
+_find_emsdk() {
+  local candidates=(
+    "${EMSDK_DIR:-}"                           # explicit env var (if set)
+    "$HOME/emsdk"                              # default install location
+    "$HOME/projects/open-source-projects/emsdk" # common dev layout
+    "$HOME/dev/emsdk"
+    "/opt/emsdk"
+  )
+  for dir in "${candidates[@]}"; do
+    [[ -n "$dir" && -f "$dir/emsdk_env.sh" ]] && echo "$dir" && return 0
+  done
+  return 1
+}
+
 if command -v em++ &>/dev/null; then
   echo "   em++   : $(em++ --version | head -1)"
-elif [[ -f "${EMSDK_DIR}/emsdk_env.sh" ]]; then
-  echo "   Sourcing emsdk from ${EMSDK_DIR}…"
-  source "${EMSDK_DIR}/emsdk_env.sh" >/dev/null
-  echo "   em++   : $(em++ --version | head -1)"
 else
-  echo "  ERROR: em++ not found." >&2
-  echo ""
-  echo "  Install Emscripten:" >&2
-  echo "    git clone https://github.com/emscripten-core/emsdk.git ~/emsdk" >&2
-  echo "    cd ${EMSDK_DIR}" >&2
-  echo "    ./emsdk install latest" >&2
-  echo "    ./emsdk activate latest" >&2
-  echo ""
-  echo "  Then re-run this script (or set EMSDK_DIR)." >&2
-  exit 1
+  FOUND_DIR="$(_find_emsdk || true)"
+  if [[ -n "$FOUND_DIR" ]]; then
+    echo "   Sourcing emsdk from ${FOUND_DIR}…"
+    # shellcheck disable=SC1091
+    source "${FOUND_DIR}/emsdk_env.sh" >/dev/null
+    echo "   em++   : $(em++ --version | head -1)"
+  else
+    echo "  ERROR: em++ not found." >&2
+    echo "" >&2
+    echo "  Install Emscripten (one-time setup):" >&2
+    echo "    git clone https://github.com/emscripten-core/emsdk.git ~/emsdk" >&2
+    echo "    cd ~/emsdk && ./emsdk install latest && ./emsdk activate latest" >&2
+    echo "" >&2
+    echo "  Then either:" >&2
+    echo "    source ~/emsdk/emsdk_env.sh && make build-wasm" >&2
+    echo "  or add to ~/.zshrc / ~/.bashrc:" >&2
+    echo '    export EMSDK_DIR="$HOME/emsdk"' >&2
+    echo "" >&2
+    exit 1
+  fi
 fi
 
 echo "  Compiling…"
