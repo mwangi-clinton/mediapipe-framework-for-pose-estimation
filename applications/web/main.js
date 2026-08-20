@@ -1,16 +1,13 @@
 'use strict';
 
-// ── Constants (must match the native pipeline) ───────────────────────────────
 const FRAME_W       = 640;
 const FRAME_H       = 480;
-const MODEL_W       = 192;   // UDPPreprocessingCalculator: target_width_
-const MODEL_H       = 256;   // UDPPreprocessingCalculator: target_height_
-const HM_W          = 48;    // KeypointDecodingCalculator: kHeatmapW
-const HM_H          = 64;    // KeypointDecodingCalculator: kHeatmapH
-const NUM_KEYPOINTS = 17;    // COCO-17
+const MODEL_W       = 192;   
+const MODEL_H       = 256;   
+const HM_W          = 48;    
+const HM_H          = 64;    
+const NUM_KEYPOINTS = 17;   
 
-// Full-image rect (FullImageRectCalculator equivalent):
-//   center = (W/2, H/2)  scale = (W/200, H/200)
 const CENTER_X = FRAME_W / 2;
 const CENTER_Y = FRAME_H / 2;
 const SCALE_X  = FRAME_W / 200;
@@ -18,12 +15,11 @@ const SCALE_Y  = FRAME_H / 200;
 
 const VISIBILITY_THRESHOLD = 0.3;
 
-// ── COCO-17 skeleton (PoseRendererCalculator colors + connections) ────────────
 const POSE_CONNECTIONS = [
-  [0, 1], [0, 2], [1, 3], [2, 4],         // face
-  [5, 7], [7, 9], [6, 8], [8, 10],        // arms
-  [5, 6], [5, 11], [6, 12], [11, 12],     // torso
-  [11, 13], [13, 15], [12, 14], [14, 16], // legs
+  [0, 1], [0, 2], [1, 3], [2, 4],         
+  [5, 7], [7, 9], [6, 8], [8, 10],        
+  [5, 6], [5, 11], [6, 12], [11, 12],     
+  [11, 13], [13, 15], [12, 14], [14, 16], 
 ];
 const BONE_COLORS = [
   '#FFAA00','#FFAA00','#FFAA00','#FFAA00', // face
@@ -52,7 +48,6 @@ const KEYPOINT_COLORS = [
   '#A050FF', // 16 right ankle
 ];
 
-// ── DOM refs ────────────────────────────────────────────────────────────────
 const loadingOverlay = document.getElementById('loading-overlay');
 const loadingMsg     = document.getElementById('loading-msg');
 const statusDot      = document.getElementById('status-dot');
@@ -74,12 +69,9 @@ function hideLoading() {
   setTimeout(() => loadingOverlay.remove(), 600);
 }
 
-// ── Offscreen canvases ───────────────────────────────────────────────────────
-// mirrorCanvas: full-resolution mirrored webcam frame (selfie view)
 const mirrorCanvas = new OffscreenCanvas(FRAME_W, FRAME_H);
 const mirrorCtx    = mirrorCanvas.getContext('2d');
 
-// modelCanvas: 192×256 model input
 const modelCanvas = new OffscreenCanvas(MODEL_W, MODEL_H);
 const modelCtx    = modelCanvas.getContext('2d', { willReadFrequently: true });
 
@@ -90,8 +82,7 @@ const displayCtx    = displayCanvas.getContext('2d');
 // Pre-allocated input float32 buffer (MODEL_H × MODEL_W × 3)
 const inputData = new Float32Array(MODEL_W * MODEL_H * 3);
 
-// ── EMA smoothing for keypoints ──────────────────────────────────────────────
-// Reduces jitter — same effect as the FlowLimiterCalculator on desktop.
+// EMA smoothing for keypoints
 const smoothKps  = new Float32Array(NUM_KEYPOINTS * 3).fill(0);
 const ALPHA      = 0.5; // smoothing factor (0=max smooth, 1=no smooth)
 
@@ -102,7 +93,7 @@ function smoothKeypoints(rawKps) {
   return smoothKps;
 }
 
-// ── Skeleton rendering ───────────────────────────────────────────────────────
+// Skeleton rendering
 function drawSkeleton(ctx, kps) {
   // Bones
   ctx.lineWidth = 2.5;
@@ -121,20 +112,17 @@ function drawSkeleton(ctx, kps) {
   }
   ctx.shadowBlur = 0;
 
-  // Keypoint dots
   for (let i = 0; i < NUM_KEYPOINTS; ++i) {
     if (kps[i * 3 + 2] < VISIBILITY_THRESHOLD) continue;
     const x   = kps[i * 3];
     const y   = kps[i * 3 + 1];
     const col = KEYPOINT_COLORS[i];
 
-    // Outer ring (shadow)
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.beginPath();
     ctx.arc(x, y, 6, 0, 2 * Math.PI);
     ctx.fill();
 
-    // Colored dot
     ctx.fillStyle = col;
     ctx.shadowColor = col;
     ctx.shadowBlur  = 8;
@@ -145,7 +133,6 @@ function drawSkeleton(ctx, kps) {
   }
 }
 
-// ── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
   // ── Step 1: Load the Emscripten keypoint decoder WASM ───────────────────
   setStatus('Step 1/3 — loading DARK-UDP decoder (WASM)…');
@@ -195,7 +182,6 @@ async function main() {
     throw err;
   }
 
-  // ── Ready ────────────────────────────────────────────────────────────────
   hideLoading();
   setStatus('Running — WASM pipeline active', 'running');
 
@@ -204,20 +190,17 @@ async function main() {
   let inferMs    = 0;
   let frameCount = 0;
 
-  // ── Per-frame loop ────────────────────────────────────────────────────────
   async function frameLoop() {
     const now = performance.now();
     const dt  = now - lastTime;
     lastTime  = now;
-
-    // Smooth FPS with EMA
     fps = fps * 0.9 + (1000 / dt) * 0.1;
     if (++frameCount % 10 === 0) {
       fpsCounter.textContent = `${fps.toFixed(1)} fps`;
     }
 
-    // ── Preprocess (mirrors UDPPreprocessingCalculator) ───────────────────
-    // 1. Mirror horizontally (selfie/webcam convention, like cv::flip)
+    // Preprocess
+    // 1. Mirror horizontally (selfie/webcam convention)
     mirrorCtx.save();
     mirrorCtx.translate(FRAME_W, 0);
     mirrorCtx.scale(-1, 1);
@@ -235,12 +218,11 @@ async function main() {
       inputData[i + 2] = rgba[j + 2] / 255;
     }
 
-    // ── Inference (tfjs-tflite WASM, mirrors InferenceCalculator) ─────────
+    // Inference
     const t0     = performance.now();
     const input  = tf.tensor4d(inputData, [1, MODEL_H, MODEL_W, 3]);
-    // model.predict returns heatmaps [1, 64, 48, 17] NHWC — same as TFLite
     const heatmaps = model.predict(input);
-    const hmData   = heatmaps.dataSync();   // Float32Array, stays NHWC
+    const hmData   = heatmaps.dataSync();  
     input.dispose();
     heatmaps.dispose();
     const t1 = performance.now();
@@ -251,20 +233,18 @@ async function main() {
       cardInfer.innerHTML = `${inferMs.toFixed(0)}<small>ms</small>`;
     }
 
-    // ── Decode keypoints (Emscripten WASM, mirrors KeypointDecodingCalculator)
-    // Copy heatmaps into the WASM heap
+    // Decode keypoints
     decoder.HEAPF32.set(hmData, hmPtr >> 2);
-    // decodeKeypoints(N, K, H, W) → pointer to N*K*3 floats (x, y, score)
     const outPtr = decoder._decodeKeypoints(1, NUM_KEYPOINTS, HM_H, HM_W);
     const rawKps = decoder.HEAPF32.subarray(
         outPtr >> 2,
         (outPtr >> 2) + NUM_KEYPOINTS * 3
     );
 
-    // ── Smooth keypoints (reduce jitter) ────────────────────────────────────
+    // Smooth keypoints 
     const kps = smoothKeypoints(rawKps);
 
-    // ── Render (mirrors PoseRendererCalculator) ──────────────────────────────
+    // Render
     displayCtx.drawImage(mirrorCanvas, 0, 0);
     drawSkeleton(displayCtx, kps);
 
