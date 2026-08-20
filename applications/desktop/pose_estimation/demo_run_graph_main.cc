@@ -21,6 +21,7 @@
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/image_frame.h"
 #include "mediapipe/framework/formats/image_frame_opencv.h"
+#include "mediapipe/framework/formats/landmark.pb.h"
 #include "mediapipe/framework/port/file_helpers.h"
 #include "mediapipe/framework/port/opencv_highgui_inc.h"
 #include "mediapipe/framework/port/opencv_imgproc_inc.h"
@@ -32,6 +33,7 @@
 constexpr char kInputStream[] = "input_video";
 constexpr char kOutputStream[] = "output_video";
 constexpr char kWindowName[] = "MediaPipe";
+constexpr char kLandmarksStream[] = "pose_landmarks";
 
 ABSL_FLAG(std::string, calculator_graph_config_file, "",
           "Name of file containing text format CalculatorGraphConfig proto.");
@@ -86,6 +88,8 @@ absl::Status RunMPPGraph() {
   ABSL_LOG(INFO) << "Start running the calculator graph.";
   ABSL_ASSIGN_OR_RETURN(mediapipe::OutputStreamPoller poller,
                         graph.AddOutputStreamPoller(kOutputStream));
+  ABSL_ASSIGN_OR_RETURN(mediapipe::OutputStreamPoller landmarks_poller,
+                        graph.AddOutputStreamPoller(kLandmarksStream));
   ABSL_RETURN_IF_ERROR(graph.StartRun({}));
 
   ABSL_LOG(INFO) << "Start grabbing and processing frames.";
@@ -135,6 +139,16 @@ absl::Status RunMPPGraph() {
     mediapipe::Packet packet;
     if (!poller.Next(&packet)) break;
     auto& output_frame = packet.Get<mediapipe::ImageFrame>();
+
+    // Get the landmarks packet.
+    mediapipe::Packet landmarks_packet;
+    if (landmarks_poller.Next(&landmarks_packet) && !landmarks_packet.IsEmpty()) {
+      const auto& landmarks_vec = landmarks_packet.Get<std::vector<mediapipe::LandmarkList>>();
+      if (!landmarks_vec.empty() && landmarks_vec[0].landmark_size() > 0) {
+        const auto& nose = landmarks_vec[0].landmark(0);
+        ABSL_LOG(INFO) << "Nose coordinate: (" << nose.x() << ", " << nose.y() << "), score: " << nose.visibility();
+      }
+    }
 
     // Convert back to opencv for display or saving.
     cv::Mat output_frame_mat = mediapipe::formats::MatView(&output_frame);
