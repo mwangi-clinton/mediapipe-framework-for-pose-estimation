@@ -301,20 +301,9 @@
     </div>
   </main>
 
-  <!--
-    TensorFlow.js + tfjs-tflite:
-    Using the proven-stable pairing: tfjs@3.20.0 + tfjs-tflite@0.0.1-alpha.9.
-    The tflite runtime is itself a WASM module compiled by Google.
-    It runs the .tflite file (efficientnet_b0.tflite) in the browser.
-  -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.9/dist/tf-tflite.min.js"></script>
 
-  <!--
-    Our Emscripten-compiled keypoint decoder.
-    Built from web/wasm/keypoint_decoder.cpp by scripts/build_web_wasm.sh.
-    Exports: createHeatmapBuffer, createParamsBuffer, decodeKeypoints.
-  -->
   <script src="wasm/keypoint_decoder.js"></script>
 
   <!-- Main application logic -->
