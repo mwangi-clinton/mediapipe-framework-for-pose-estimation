@@ -15,6 +15,7 @@
 #include "custom/calculators/preprocessing/udp_preprocessing_calculator.h"
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -180,14 +181,19 @@ absl::Status UDPPreprocessingCalculator::Process(
 
     cv::Mat resized;
     cv::resize(cropped, resized, cv::Size(W, H), 0, 0, cv::INTER_LINEAR);
+    // Vectorized uint8 -> float32 [0,1] conversion (SIMD), then a single
+    // contiguous copy into the batch tensor. Much faster than a per-pixel
+    // scalar loop.
+    cv::Mat resized_f;
+    resized.convertTo(resized_f, CV_32FC3, 1.0 / 255.0);
     float* person_slice = batch_data + i * H * W * C;
-    for (int row = 0; row < H; ++row) {
-      const uint8_t* src_row = resized.ptr<uint8_t>(row);
-      float* dst_row = person_slice + row * W * C;
-      for (int col = 0; col < W; ++col) {
-        dst_row[col * C + 0] = src_row[col * C + 0] / 255.0f;
-        dst_row[col * C + 1] = src_row[col * C + 1] / 255.0f;
-        dst_row[col * C + 2] = src_row[col * C + 2] / 255.0f;
+    if (resized_f.isContinuous()) {
+      std::memcpy(person_slice, resized_f.ptr<float>(),
+                  H * W * C * sizeof(float));
+    } else {
+      for (int row = 0; row < H; ++row) {
+        std::memcpy(person_slice + row * W * C,
+                    resized_f.ptr<float>(row), W * C * sizeof(float));
       }
     }
   }
