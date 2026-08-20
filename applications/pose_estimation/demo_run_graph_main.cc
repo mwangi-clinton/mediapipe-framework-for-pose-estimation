@@ -66,6 +66,9 @@ absl::Status RunMPPGraph() {
     capture.open(absl::GetFlag(FLAGS_input_video_path));
   } else {
     capture.open(absl::GetFlag(FLAGS_camera_id));
+    // Keep only the newest frame in the driver buffer. Without this the
+    // webcam queues several frames and the overlay lags behind real time.
+    capture.set(cv::CAP_PROP_BUFFERSIZE, 1);
   }
   RET_CHECK(capture.isOpened());
 
@@ -148,7 +151,7 @@ absl::Status RunMPPGraph() {
     } else {
       cv::imshow(kWindowName, output_frame_mat);
       // Press any key to exit.
-      const int pressed_key = cv::waitKey(5);
+      const int pressed_key = cv::waitKey(1);
       if (pressed_key >= 0 && pressed_key != 255) grab_frames = false;
     }
   }
