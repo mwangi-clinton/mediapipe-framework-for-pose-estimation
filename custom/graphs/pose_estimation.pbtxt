@@ -7,12 +7,21 @@ output_stream: "IMAGE:output_video"
 node {
   calculator: "FlowLimiterCalculator"
   input_stream: "input_video"
-  input_stream: "FINISHED:pose_landmarks"
+  # Admit a new frame only once the previous one has been fully rendered,
+  # matching MediaPipe's pose_tracking graphs. This bounds end-to-end
+  # latency to one frame and drops frames instead of queueing them.
+  input_stream: "FINISHED:output_video"
   input_stream_info: {
     tag_index: "FINISHED"
     back_edge: true
   }
   output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 1
+      max_in_queue: 1
+    }
+  }
 }
 
 node {
