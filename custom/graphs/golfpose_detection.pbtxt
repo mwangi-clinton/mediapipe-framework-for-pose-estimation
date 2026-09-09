@@ -1,0 +1,40 @@
+# MediaPipe graph for GolfPose Golfer Detection using YOLOX-S TFLite model.
+
+input_stream: "IMAGE:input_video"
+
+output_stream: "IMAGE:output_video"
+output_stream: "DETECTIONS:detections"
+
+# Throttle the input stream to maintain real-time interactive throughput.
+node {
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:output_video"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 1
+      max_in_queue: 1
+    }
+  }
+}
+
+# Run the GolfPose detector subgraph
+node {
+  calculator: "GolfPoseDetectorSubgraph"
+  input_stream: "IMAGE:throttled_input_video"
+  output_stream: "DETECTIONS:detections"
+  output_stream: "NORM_RECTS:crop_rects"
+}
+
+# Render detection bounding boxes on video frame
+node {
+  calculator: "GolfPoseDetectionRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "DETECTIONS:detections"
+  output_stream: "IMAGE:output_video"
+}
