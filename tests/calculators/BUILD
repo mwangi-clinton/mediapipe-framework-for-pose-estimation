@@ -1,0 +1,85 @@
+# tests/calculators/BUILD
+
+load("@rules_cc//cc:defs.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_test(
+    name = "golfpose_detector_preprocessing_calculator_test",
+    srcs = ["golfpose_detector_preprocessing_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/golfpose:golfpose_detector_preprocessing_calculator",
+        "//custom/calculators/golfpose:letterbox_padding_info",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "golfpose_detector_postprocessing_calculator_test",
+    srcs = ["golfpose_detector_postprocessing_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/golfpose:golfpose_detector_postprocessing_calculator",
+        "//custom/calculators/golfpose:letterbox_padding_info",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:detection_cc_proto",
+        "//mediapipe/framework/formats:location_data_cc_proto",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "golfpose_detection_renderer_calculator_test",
+    srcs = ["golfpose_detection_renderer_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/golfpose:golfpose_detection_renderer_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:detection_cc_proto",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:image_frame_opencv",
+        "//mediapipe/framework/formats:location_data_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:opencv_core",
+        "//mediapipe/framework/port:opencv_imgproc",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "keypoint_decoding_calculator_test",
+    srcs = ["keypoint_decoding_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/postprocessing:keypoint_decoding_calculator",
+        "//custom/calculators/postprocessing:keypoint_utils",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "udp_preprocessing_calculator_test",
+    srcs = ["udp_preprocessing_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/preprocessing:udp_preprocessing_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)

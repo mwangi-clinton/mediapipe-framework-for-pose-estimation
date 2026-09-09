@@ -18,7 +18,7 @@
 #include <memory>
 
 #include "mediapipe/framework/calculator_runner.h"
-#include "mediapipe/framework/formats/detection.pb.h"
+#include "mediapipe/framework/formats/rect.pb.h"
 #include "mediapipe/framework/formats/image_frame.h"
 #include "mediapipe/framework/formats/tensor.h"
 #include "mediapipe/framework/port/gtest.h"
@@ -31,7 +31,7 @@ TEST(UDPPreprocessingCalculatorTest, ProcessFrameWithDetections) {
   mediapipe::CalculatorRunner runner(R"(
     calculator: "UDPPreprocessingCalculator"
     input_stream: "IMAGE:image"
-    input_stream: "DETECTIONS:detections"
+    input_stream: "NORM_RECTS:norm_rects"
     output_stream: "TENSORS:tensors"
     output_stream: "CENTERS:centers"
     output_stream: "SCALES:scales"
@@ -46,20 +46,20 @@ TEST(UDPPreprocessingCalculatorTest, ProcessFrameWithDetections) {
   uint8_t* pixel_data = image_frame->MutablePixelData();
   std::fill(pixel_data, pixel_data + img_w * img_h * 3, 128);
 
-  // 2. Create a dummy person detection box (rel box: x=0.2, y=0.1, w=0.5, h=0.8)
-  auto detections = std::make_unique<std::vector<mediapipe::Detection>>();
-  mediapipe::Detection det;
-  auto* rbb = det.mutable_location_data()->mutable_relative_bounding_box();
-  rbb->set_xmin(0.2f);
-  rbb->set_ymin(0.1f);
-  rbb->set_width(0.5f);
-  rbb->set_height(0.8f);
-  detections->push_back(det);
+  // 2. Create a dummy person normalized rect (center=(0.45, 0.5), w=0.5, h=0.8)
+  auto norm_rects = std::make_unique<std::vector<mediapipe::NormalizedRect>>();
+  mediapipe::NormalizedRect rect;
+  rect.set_x_center(0.45f);
+  rect.set_y_center(0.50f);
+  rect.set_width(0.5f);
+  rect.set_height(0.8f);
+  rect.set_rotation(0.0f);
+  norm_rects->push_back(rect);
 
   runner.MutableInputs()->Tag("IMAGE").packets.push_back(
       mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
-  runner.MutableInputs()->Tag("DETECTIONS").packets.push_back(
-      mediapipe::Adopt(detections.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_RECTS").packets.push_back(
+      mediapipe::Adopt(norm_rects.release()).At(mediapipe::Timestamp(1)));
 
   MP_ASSERT_OK(runner.Run());
 
