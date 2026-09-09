@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""
+convert_yolox_detector_to_tflite.py
+===================================
+Converts the GolfPose 1-class YOLOX-S detector model (.pth) to TFLite (.tflite)
+for use in MediaPipe pipelines.
+
+Pipeline:
+  MMDetection YOLOX (.pth + .py)
+             │
+     [Export Wrapper with Grid Decoding]
+             │
+      torch.onnx.export  ──►  .onnx
+             │
+     [onnx-simplifier]   ──►  _simplified.onnx
+             │
+          onnx2tf        ──►  SavedModel + .tflite (NCHW -> NHWC)
+             │
+   [tf.lite.TFLiteConverter] (FP16 / INT8 quantization)
+             │
+          .tflite
+
+Output Tensors:
+  - boxes  : [1, 8400, 4]  normalized (xmin, ymin, xmax, ymax) in [0, 1]
+  - scores : [1, 8400, 1]  confidence score = sigmoid(obj) * sigmoid(cls)
+"""
+
+import argparse
+import logging
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+from typing import Optional
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%H:%M:%S",
+)
+log = logging.getLogger("convert_yolox")
+
+
+class YOLOXExportWrapper(nn.Module):
+    """
+    Wraps MMDetection YOLOX model to perform end-to-end forward inference
+    and anchor decoding directly in PyTorch/ONNX graph.
+    
+    Input:
+      image: [1, 3, H, W] float32 in range [0, 255], RGB channel order.
+      
+    Outputs:
+      boxes:  [1, N, 4] in normalized [xmin, ymin, xmax, ymax] format in [0, 1]
+      scores: [1, N, 1] in range [0, 1]
+    """
+
+    def __init__(self, mmdet_model: nn.Module, img_size: int = 640):
+        super().__init__()
+        self.backbone = mmdet_model.backbone
+        self.neck = mmdet_model.neck
+        self.bbox_head = mmdet_model.bbox_head
+        self.img_size = float(img_size)
+
+        # Precompute priors (anchors) for strides [8, 16, 32]
+        featmap_sizes = [(img_size // 8, img_size // 8),
+                         (img_size // 16, img_size // 16),
+                         (img_size // 32, img_size // 32)]
+        
+        mlvl_priors = self.bbox_head.prior_generator.grid_priors(
+            featmap_sizes,
+            dtype=torch.float32,
+            device=torch.device("cpu"),
+            with_stride=True,
+        )
+        # priors shape: [8400, 4] -> (cx, cy, stride_w, stride_h)
+        priors = torch.cat(mlvl_priors, dim=0)
+        self.register_buffer("priors", priors)
+
+    def forward(self, x: torch.Tensor):
+        # x: [1, 3, H, W], RGB [0, 255]
+        # Convert RGB to BGR as expected by YOLOX weights
+        x = x[:, [2, 1, 0], :, :]
+
+        feats = self.backbone(x)
+        neck_feats = self.neck(feats)
+        # bbox_head returns (cls_scores, bbox_preds, objectnesses)
+        cls_scores, bbox_preds, objectnesses = self.bbox_head(neck_feats)
+
+        batch_size = x.shape[0]
+
+        # Flatten multi-level outputs
+        # cls_scores: each [B, 1, H, W] -> [B, H*W, 1]
+        flatten_cls = [
+            c.permute(0, 2, 3, 1).reshape(batch_size, -1, self.bbox_head.cls_out_channels)
+            for c in cls_scores
+        ]
+        # bbox_preds: each [B, 4, H, W] -> [B, H*W, 4]
+        flatten_bbox = [
+            b.permute(0, 2, 3, 1).reshape(batch_size, -1, 4)
+            for b in bbox_preds
+        ]
+        # objectnesses: each [B, 1, H, W] -> [B, H*W, 1]
+        flatten_obj = [
+            o.permute(0, 2, 3, 1).reshape(batch_size, -1, 1)
+            for o in objectnesses
+        ]
+
+        cls_flat = torch.cat(flatten_cls, dim=1).sigmoid()
+        bbox_flat = torch.cat(flatten_bbox, dim=1)
+        obj_flat = torch.cat(flatten_obj, dim=1).sigmoid()
+
+        # Overall confidence score: score = obj * cls
+        scores = obj_flat * cls_flat  # [B, 8400, 1]
+
+        # Decode bboxes: priors shape [8400, 4] -> (cx, cy, stride_w, stride_h)
+        priors = self.priors  # [8400, 4]
+        prior_centers = priors[:, :2]   # [8400, 2]
+        prior_strides = priors[:, 2:]   # [8400, 2]
+
+        xys = (bbox_flat[..., :2] * prior_strides) + prior_centers
+        whs = bbox_flat[..., 2:].exp() * prior_strides
+
+        # Compute normalized [xmin, ymin, xmax, ymax]
+        xmin = (xys[..., 0] - whs[..., 0] * 0.5) / self.img_size
+        ymin = (xys[..., 1] - whs[..., 1] * 0.5) / self.img_size
+        xmax = (xys[..., 0] + whs[..., 0] * 0.5) / self.img_size
+        ymax = (xys[..., 1] + whs[..., 1] * 0.5) / self.img_size
+
+        boxes = torch.stack([xmin, ymin, xmax, ymax], dim=-1)  # [B, 8400, 4]
+
+        return boxes, scores
+
+
+def load_mmdet_model(config_path: str, checkpoint_path: str, img_size: int = 640) -> nn.Module:
+    """Load MMDetection YOLOX detector and wrap with YOLOXExportWrapper."""
+    log.info("Loading MMDetection model...")
+    log.info("  Config:     %s", config_path)
+    log.info("  Checkpoint: %s", checkpoint_path)
+
+    # PyTorch 2.6+ compatibility for mmengine checkpoints
+    orig_load = torch.load
+    torch.load = lambda *a, **kw: orig_load(*a, **{**kw, "weights_only": False})
+
+    from mmdet.apis import init_detector
+    try:
+        model = init_detector(config_path, checkpoint_path, device="cpu")
+    finally:
+        torch.load = orig_load
+
+    model.eval()
+    for p in model.parameters():
+        p.requires_grad = False
+
+    wrapped_model = YOLOXExportWrapper(model, img_size=img_size)
+    wrapped_model.eval()
+    log.info("YOLOXExportWrapper created with image size %dx%d", img_size, img_size)
+    return wrapped_model
+
+
+def export_to_onnx(model: nn.Module, onnx_path: pathlib.Path, img_size: int = 640) -> pathlib.Path:
+    """Export wrapped model to ONNX and run onnxsim."""
+    dummy_input = torch.randn(1, 3, img_size, img_size, dtype=torch.float32)
+
+    log.info("Exporting to ONNX at %s ...", onnx_path)
+    torch.onnx.export(
+        model,
+        dummy_input,
+        str(onnx_path),
+        input_names=["input"],
+        output_names=["boxes", "scores"],
+        opset_version=17,
+        do_constant_folding=True,
+    )
+    log.info("ONNX export complete.")
+
+    try:
+        import onnx
+        from onnxsim import simplify
+
+        log.info("Simplifying ONNX graph with onnx-simplifier...")
+        onnx_model = onnx.load(str(onnx_path))
+        simplified_model, check = simplify(onnx_model)
+        if check:
+            simplified_path = onnx_path.with_name(onnx_path.stem + "_simplified.onnx")
+            onnx.save(simplified_model, str(simplified_path))
+            log.info("Simplified ONNX saved: %s", simplified_path)
+            return simplified_path
+        else:
+            log.warning("onnx-simplifier check failed, using unsimplified ONNX.")
+    except Exception as e:
+        log.warning("onnx-simplifier failed (%s), using unsimplified ONNX.", e)
+
+    return onnx_path
+
+
+def onnx_to_tflite(onnx_path: pathlib.Path, workdir: pathlib.Path, quantization: str) -> pathlib.Path:
+    """Convert ONNX model to TFLite via onnx2tf."""
+    try:
+        import onnx2tf
+    except ImportError:
+        log.error("onnx2tf not found. Install via pip install onnx2tf")
+        sys.exit(1)
+
+    tflite_dir = workdir / "tflite_out"
+    tflite_dir.mkdir(exist_ok=True, parents=True)
+
+    log.info("Converting ONNX to TFLite via onnx2tf...")
+    onnx2tf.convert(
+        input_onnx_file_path=str(onnx_path),
+        output_folder_path=str(tflite_dir),
+        non_verbose=True,
+    )
+
+    fp16_files = list(tflite_dir.glob("*float16.tflite"))
+    fp32_files = list(tflite_dir.glob("*float32.tflite"))
+    all_files = list(tflite_dir.glob("*.tflite"))
+
+    if not all_files:
+        log.error("onnx2tf failed to produce a .tflite file!")
+        sys.exit(1)
+
+    if quantization == "fp16" and fp16_files:
+        log.info("onnx2tf generated FP16 model directly: %s", fp16_files[0])
+        return fp16_files[0]
+
+    raw_tflite = fp32_files[0] if fp32_files else all_files[0]
+    log.info("onnx2tf generated: %s", raw_tflite)
+
+    if quantization == "none":
+        return raw_tflite
+
+    saved_model_paths = list(tflite_dir.glob("*/saved_model.pb"))
+    if saved_model_paths:
+        sm_dir = saved_model_paths[0].parent
+    elif (tflite_dir / "saved_model.pb").exists():
+        sm_dir = tflite_dir
+    else:
+        log.warning("SavedModel not found in onnx2tf output; returning %s.", raw_tflite)
+        return raw_tflite
+
+    return apply_quantization(sm_dir, workdir, quantization)
+
+
+def apply_quantization(saved_model_dir: pathlib.Path, workdir: pathlib.Path, quantization: str) -> pathlib.Path:
+    """Apply FP16 or INT8 quantization using tf.lite.TFLiteConverter."""
+    import tensorflow as tf
+
+    quant_path = workdir / f"model_{quantization}.tflite"
+    log.info("Applying quantization: %s", quantization)
+    converter = tf.lite.TFLiteConverter.from_saved_model(str(saved_model_dir))
+
+    if quantization == "fp16":
+        converter.optimizations = [tf.lite.Optimize.DEFAULT]
+        converter.target_spec.supported_types = [tf.float16]
+    elif quantization == "int8_dynamic":
+        converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    else:
+        log.warning("Quantization mode %s not implemented here; returning FP32.", quantization)
+        return quant_path
+
+    tflite_model = converter.convert()
+    quant_path.write_bytes(tflite_model)
+    log.info("Quantized model written: %s (%.2f MB)", quant_path, quant_path.stat().st_size / 1e6)
+    return quant_path
+
+
+def validate_tflite(tflite_path: pathlib.Path, img_size: int = 640):
+    """Validate TFLite model using tf.lite.Interpreter."""
+    import tensorflow as tf
+
+    log.info("Validating TFLite model: %s", tflite_path)
+    interpreter = tf.lite.Interpreter(model_path=str(tflite_path))
+    interpreter.allocate_tensors()
+
+    inputs = interpreter.get_input_details()
+    outputs = interpreter.get_output_details()
+
+    log.info("--- TFLite Model Details ---")
+    for i, inp in enumerate(inputs):
+        log.info("  Input [%d]  name: %s, shape: %s, dtype: %s", i, inp["name"], inp["shape"], inp["dtype"])
+    for i, out in enumerate(outputs):
+        log.info("  Output [%d] name: %s, shape: %s, dtype: %s", i, out["name"], out["shape"], out["dtype"])
+
+    dummy = np.zeros(inputs[0]["shape"], dtype=inputs[0]["dtype"])
+    interpreter.set_tensor(inputs[0]["index"], dummy)
+    interpreter.invoke()
+
+    for i, out in enumerate(outputs):
+        res = interpreter.get_tensor(out["index"])
+        log.info("  Output [%d] inference result shape: %s, min: %.4f, max: %.4f",
+                 i, res.shape, float(res.min()), float(res.max()))
+
+    log.info("Validation successful!")
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Convert GolfPose YOLOX detector to TFLite")
+    p.add_argument("--config", required=True, help="Path to MMDetection config .py file")
+    p.add_argument("--checkpoint", required=True, help="Path to PyTorch checkpoint .pth file")
+    p.add_argument("--output", required=True, help="Destination path for .tflite model")
+    p.add_argument("--input-size", type=int, default=640, help="Input image dimension (default: 640)")
+    p.add_argument("--quantization", choices=["none", "fp16", "int8_dynamic"], default="none",
+                   help="Quantization mode (default: none)")
+    p.add_argument("--keep-intermediate", action="store_true", help="Keep intermediate ONNX/TF directories")
+    p.add_argument("--workdir", default=None, help="Directory for intermediate files")
+    p.add_argument("--validate", action="store_true", help="Run validation check with tf.lite.Interpreter")
+    return p.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    workdir = pathlib.Path(args.workdir) if args.workdir else pathlib.Path(tempfile.mkdtemp(prefix="yolox_tflite_"))
+    workdir.mkdir(parents=True, exist_ok=True)
+    output_path = pathlib.Path(args.output).resolve()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        model = load_mmdet_model(args.config, args.checkpoint, img_size=args.input_size)
+        onnx_file = workdir / "yolox_detector.onnx"
+        onnx_path = export_to_onnx(model, onnx_file, img_size=args.input_size)
+        tflite_path = onnx_to_tflite(onnx_path, workdir, args.quantization)
+
+        shutil.copy2(tflite_path, output_path)
+        log.info("Final TFLite model saved: %s (%.2f MB)", output_path, output_path.stat().st_size / 1e6)
+
+        if args.validate:
+            validate_tflite(output_path, img_size=args.input_size)
+
+    finally:
+        if not args.keep_intermediate and not args.workdir and workdir.exists():
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

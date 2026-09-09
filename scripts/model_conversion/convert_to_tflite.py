@@ -247,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _add_repo_root_to_path():
     """Add the repository root to sys.path so package imports work."""
-    repo_root = pathlib.Path(__file__).resolve().parents[1]
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
 
@@ -333,7 +333,7 @@ def load_pytorch_model(args):
     if args.arch:
         arch_path = pathlib.Path(args.arch).resolve()
     else:
-        repo_root   = pathlib.Path(__file__).resolve().parents[1]
+        repo_root   = pathlib.Path(__file__).resolve().parents[2]
         weight_stem = pth_path.stem                          # e.g. efficientnet_b3
         arch_path   = repo_root / "models" / "archs" / f"{weight_stem}.py"
         if arch_path.exists():

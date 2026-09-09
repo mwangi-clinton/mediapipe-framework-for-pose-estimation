@@ -1,0 +1,22 @@
+# scripts/requirements_convert.txt
+# Dependencies for convert_to_tflite.py
+#
+# Install into your virtual environment:
+#   source ~/main-venv/bin/activate
+#   pip install -r scripts/requirements_convert.txt
+
+# --- PyTorch (CPU-only wheel — swap for a CUDA wheel if you need GPU export)
+torch>=2.1.0
+torchvision>=0.16.0
+
+# --- ONNX export & simplification
+onnx>=1.15.0
+onnxsim>=0.4.35          # onnx-simplifier — reduces graph complexity before conversion
+
+# --- ONNX → TFLite (handles NCHW→NHWC transposition automatically)
+onnx2tf>=1.20.0
+tensorflow>=2.15.0       # required by onnx2tf and TFLiteConverter
+
+# --- Image utilities (for INT8 calibration dataset)
+Pillow>=10.0.0
+numpy>=1.24.0
