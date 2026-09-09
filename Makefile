@@ -6,6 +6,8 @@
 #   make run-web          serve the browser demo at http://localhost:8080
 #   make run-web-lan      serve on all interfaces (LAN access, port 8080)
 
+SHELL := /bin/bash
+
 BAZEL_VERSION=7.7.0
 BAZEL_CMD=USE_BAZEL_VERSION=$(BAZEL_VERSION) bazel
 BAZEL_FLAGS=--define=MEDIAPIPE_DISABLE_GPU=1
@@ -18,15 +20,78 @@ BAZEL_FLAGS=--define=MEDIAPIPE_DISABLE_GPU=1
 #   make run-web          serve the browser demo at http://localhost:8080
 #   make run-web-lan      serve on all interfaces (LAN access, port 8080)
 
-.PHONY: build test app run-webcam clean
+.PHONY: build test test-calculators test-model convert-detector convert-pose app run-webcam clean
 
 build:
 	@echo "Building custom calculators inside MediaPipe submodule using Bazel $(BAZEL_VERSION)..."
 	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //custom/calculators/...
 
-test:
+test-calculators:
+	@echo "Running calculator unit tests inside MediaPipe submodule using Bazel $(BAZEL_VERSION)..."
+	cd mediapipe && $(BAZEL_CMD) test $(BAZEL_FLAGS) //tests/calculators/...
+
+test-model:
+	@if [ -z "$(VENV)" ]; then \
+		read -p "Enter path to python virtual environment (e.g. ~/main-venv): " VENV_PATH; \
+	else \
+		VENV_PATH="$(VENV)"; \
+	fi; \
+	VENV_PATH=$${VENV_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$VENV_PATH/bin/activate" ]; then \
+		echo "Error: Virtual environment activation script not found at $$VENV_PATH/bin/activate"; \
+		exit 1; \
+	fi; \
+	echo "Using virtual environment: $$VENV_PATH"; \
+	source "$$VENV_PATH/bin/activate" && python3 tests/model/test_yolox_detector_tflite.py
+
+test: test-model
 	@echo "Running tests inside MediaPipe submodule using Bazel $(BAZEL_VERSION)..."
-	cd mediapipe && $(BAZEL_CMD) test $(BAZEL_FLAGS) //custom/tests/...
+	cd mediapipe && $(BAZEL_CMD) test $(BAZEL_FLAGS) //tests/calculators/...
+
+CONFIG ?= /home/clinton-mwangi/projects/open-source-projects/GolfPose/configs/mmdet/golfpose_detector_1cls_yolox_s.py
+CHECKPOINT ?= /home/clinton-mwangi/model-zoo/golfpose/golfpose_detector_1cls_yolox_s.pth
+OUTPUT_DETECTOR ?= models/weights/golfpose_detector_1cls_yolox_s.tflite
+
+convert-detector:
+	@if [ -z "$(VENV)" ]; then \
+		read -p "Enter path to python virtual environment (e.g. ~/main-venv): " VENV_PATH; \
+	else \
+		VENV_PATH="$(VENV)"; \
+	fi; \
+	VENV_PATH=$${VENV_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$VENV_PATH/bin/activate" ]; then \
+		echo "Error: Virtual environment activation script not found at $$VENV_PATH/bin/activate"; \
+		exit 1; \
+	fi; \
+	echo "Using virtual environment: $$VENV_PATH"; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_yolox_detector_to_tflite.py \
+		--config "$(CONFIG)" \
+		--checkpoint "$(CHECKPOINT)" \
+		--output "$(OUTPUT_DETECTOR)" \
+		--validate
+
+INPUT_POSE ?= models/weights/efficientnet_b0.pth
+OUTPUT_POSE ?= models/weights/efficientnet_b0.tflite
+HEIGHT ?= 256
+WIDTH ?= 192
+
+convert-pose:
+	@if [ -z "$(VENV)" ]; then \
+		read -p "Enter path to python virtual environment (e.g. ~/main-venv): " VENV_PATH; \
+	else \
+		VENV_PATH="$(VENV)"; \
+	fi; \
+	VENV_PATH=$${VENV_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$VENV_PATH/bin/activate" ]; then \
+		echo "Error: Virtual environment activation script not found at $$VENV_PATH/bin/activate"; \
+		exit 1; \
+	fi; \
+	echo "Using virtual environment: $$VENV_PATH"; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_to_tflite.py \
+		--input "$(INPUT_POSE)" \
+		--output "$(OUTPUT_POSE)" \
+		--height $(HEIGHT) --width $(WIDTH) \
+		--validate
 
 app:
 	@echo "Building desktop pose estimation app..."
@@ -42,6 +107,25 @@ run-webcam: app
 
 clean:
 	cd mediapipe && $(BAZEL_CMD) clean
+
+.PHONY: app-golfpose-detect run-golfpose-detect-webcam run-golfpose-detect-video
+
+app-golfpose-detect:
+	@echo "Building desktop GolfPose detection app..."
+	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //applications/desktop/golfpose_detection:golfpose_detection_app
+
+run-golfpose-detect-webcam: app-golfpose-detect
+	@echo "Running GolfPose detection app using webcam $(CAMERA_ID)..."
+	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_detection/golfpose_detection_app \
+	--calculator_graph_config_file=custom/graphs/golfpose_detection.pbtxt \
+	--camera_id=$(CAMERA_ID)
+
+VIDEO ?= ""
+run-golfpose-detect-video: app-golfpose-detect
+	@echo "Running GolfPose detection app on video $(VIDEO)..."
+	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_detection/golfpose_detection_app \
+	--calculator_graph_config_file=custom/graphs/golfpose_detection.pbtxt \
+	--input_video_path=$(VIDEO)
 
 .PHONY: build-wasm run-web run-web-lan
 
