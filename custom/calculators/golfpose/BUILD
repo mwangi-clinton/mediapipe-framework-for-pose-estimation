@@ -57,9 +57,26 @@ cc_library(
 )
 
 cc_library(
+    name = "golfpose_detector_2cls_postprocessing_calculator",
+    srcs = ["golfpose_detector_2cls_postprocessing_calculator.cc"],
+    alwayslink = 1,
+    deps = [
+        ":letterbox_padding_info",
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:detection_cc_proto",
+        "//mediapipe/framework/formats:location_data_cc_proto",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+    ],
+)
+
+cc_library(
     name = "golfpose_calculators",
     deps = [
         ":golfpose_detection_renderer_calculator",
+        ":golfpose_detector_2cls_postprocessing_calculator",
         ":golfpose_detector_postprocessing_calculator",
         ":golfpose_detector_preprocessing_calculator",
     ],

@@ -36,7 +36,7 @@ constexpr char kNormRectsTag[] = "NORM_RECTS";
 constexpr char kScoreThresholdTag[] = "SCORE_THRESHOLD";
 constexpr char kIouThresholdTag[] = "IOU_THRESHOLD";
 
-constexpr float kDefaultScoreThreshold = 0.30f;
+constexpr float kDefaultScoreThreshold = 0.001f;
 constexpr float kDefaultIouThreshold = 0.65f;
 constexpr int kDefaultMaxDetections = 10;
 
