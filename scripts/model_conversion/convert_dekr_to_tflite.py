@@ -129,9 +129,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _parse_input_size_from_cfg(cfg_str: str) -> tuple[int, int]:
     """Extract input_size=(H, W) from a raw MMPose config string."""
-    from mmengine.config import Config  # noqa: PLC0415
+    # pyrefly: ignore [missing-import]
+    from mmengine.config import Config
     cfg = Config.fromstring(cfg_str, file_format=".py")
     codec = cfg.get("codec", {})
+    wh = codec.get("input_size", (640, 640))
     # codec.input_size is (W, H) in MMPose convention
     return (int(wh[1]), int(wh[0]))
 
@@ -155,15 +157,22 @@ def load_mmpose_model(ckpt_path: pathlib.Path):
       directly from mmpose.registry.MODELS (which does contain HRNet,
       FeatureMapProcessor, DEKRHead) and assemble a thin nn.Module wrapper.
     """
+    # pyrefly: ignore [missing-import]
     import torch
+    # pyrefly: ignore [missing-import]
     import torch.nn as nn
+    # pyrefly: ignore [missing-import]
     from mmengine.config import Config
 
     # ── Import all mmpose subpackages to trigger @MODELS.register_module() ───
-    import mmpose.models.data_preprocessors  # noqa: F401
-    import mmpose.models.backbones           # noqa: F401
-    import mmpose.models.necks               # noqa: F401
-    import mmpose.models.heads               # noqa: F401
+    # pyrefly: ignore [missing-import]
+    import mmpose.models.data_preprocessors
+    # pyrefly: ignore [missing-import]
+    import mmpose.models.backbones
+    # pyrefly: ignore [missing-import]
+    import mmpose.models.necks
+    # pyrefly: ignore [missing-import]
+    import mmpose.models.heads
     from mmpose.registry import MODELS
 
     log.info("Loading checkpoint: %s", ckpt_path)
