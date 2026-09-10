@@ -128,9 +128,16 @@ void DecodeJoint(const float* hm_data,
 absl::Status DekrHeatmapDecodingCalculator::GetContract(
     mediapipe::CalculatorContract* cc) {
   cc->Inputs().Tag(kTensorsTag).Set<std::vector<mediapipe::Tensor>>();
-  cc->Outputs()
-      .Tag(kPoseLandmarksTag)
-      .Set<std::vector<mediapipe::NormalizedLandmarkList>>();
+  if (cc->Outputs().HasTag("NORM_LANDMARKS")) {
+    cc->Outputs()
+        .Tag("NORM_LANDMARKS")
+        .Set<std::vector<mediapipe::NormalizedLandmarkList>>();
+  }
+  if (cc->Outputs().HasTag(kPoseLandmarksTag)) {
+    cc->Outputs()
+        .Tag(kPoseLandmarksTag)
+        .Set<std::vector<mediapipe::NormalizedLandmarkList>>();
+  }
   return absl::OkStatus();
 }
 
@@ -227,9 +234,15 @@ absl::Status DekrHeatmapDecodingCalculator::Process(
   auto result = std::make_unique<std::vector<mediapipe::NormalizedLandmarkList>>();
   result->push_back(std::move(lm_list));
 
-  cc->Outputs()
-      .Tag(kPoseLandmarksTag)
-      .Add(result.release(), cc->InputTimestamp());
+  if (cc->Outputs().HasTag("NORM_LANDMARKS")) {
+    cc->Outputs()
+        .Tag("NORM_LANDMARKS")
+        .Add(result.release(), cc->InputTimestamp());
+  } else if (cc->Outputs().HasTag(kPoseLandmarksTag)) {
+    cc->Outputs()
+        .Tag(kPoseLandmarksTag)
+        .Add(result.release(), cc->InputTimestamp());
+  }
 
   return absl::OkStatus();
 }
