@@ -42,6 +42,14 @@ constexpr std::pair<int, int> kPoseConnections[] = {
     {11, 13}, {13, 15}, {12, 14}, {14, 16},
 };
 
+// Golf club 5-keypoint connections: grip(0) -> shaft(1) -> hosel(2) -> heel(3) -> toe(4).
+constexpr std::pair<int, int> kClubConnections[] = {
+    {0, 1}, {1, 2}, {2, 3}, {3, 4},
+};
+constexpr int kNumClubConnections = sizeof(kClubConnections) / sizeof(kClubConnections[0]);
+const cv::Scalar kClubBoneColor(0, 240, 255);     // Bright yellow-cyan
+const cv::Scalar kClubKeypointColor(0, 255, 255); // Cyan
+
 // Bone colors in the frame's channel order (SRGB). One per connection above.
 const cv::Scalar kBoneColors[] = {
     // Face.
@@ -71,7 +79,12 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
  public:
   static absl::Status GetContract(mediapipe::CalculatorContract* cc) {
     cc->Inputs().Tag("IMAGE").Set<mediapipe::ImageFrame>();
-    cc->Inputs().Tag("POSE_LANDMARKS").Set<std::vector<mediapipe::LandmarkList>>();
+    if (cc->Inputs().HasTag("NORM_LANDMARKS")) {
+      cc->Inputs().Tag("NORM_LANDMARKS").Set<std::vector<mediapipe::NormalizedLandmarkList>>();
+    }
+    if (cc->Inputs().HasTag("POSE_LANDMARKS")) {
+      cc->Inputs().Tag("POSE_LANDMARKS").Set<std::vector<mediapipe::LandmarkList>>();
+    }
     cc->Outputs().Tag("IMAGE").Set<mediapipe::ImageFrame>();
     return absl::OkStatus();
   }
@@ -95,17 +108,52 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
     cv::Mat dst_mat = mediapipe::formats::MatView(output_frame.get());
     src_mat.copyTo(dst_mat);
 
-    if (!cc->Inputs().Tag("POSE_LANDMARKS").IsEmpty()) {
-      const auto& pose_landmarks = cc->Inputs().Tag("POSE_LANDMARKS").Get<std::vector<mediapipe::LandmarkList>>();
-      cv::Mat mat = dst_mat;
-      const int width = image_frame.Width();
-      const int height = image_frame.Height();
+    const int width = image_frame.Width();
+    const int height = image_frame.Height();
 
-      // Draw the skeleton for each detected person: bones first, then
-      // keypoints on top.
+    auto draw_skeleton = [&](int num_landmarks, auto point_of) {
+      if (num_landmarks == 5) {
+        // Golf club (5 keypoints)
+        for (int c = 0; c < kNumClubConnections; ++c) {
+          const auto& conn = kClubConnections[c];
+          if (conn.first >= num_landmarks || conn.second >= num_landmarks) continue;
+          cv::Point p1, p2;
+          if (point_of(conn.first, &p1) && point_of(conn.second, &p2)) {
+            cv::line(dst_mat, p1, p2, kClubBoneColor, kBoneThickness + 1, cv::LINE_AA);
+          }
+        }
+        for (int i = 0; i < num_landmarks; ++i) {
+          cv::Point pt;
+          if (!point_of(i, &pt)) continue;
+          cv::circle(dst_mat, pt, kKeypointRadius + 2, cv::Scalar(0, 0, 0), -1, cv::LINE_AA);
+          cv::circle(dst_mat, pt, kKeypointRadius + 1, kClubKeypointColor, -1, cv::LINE_AA);
+        }
+      } else {
+        // Human pose (17 keypoints)
+        for (int c = 0; c < kNumBoneColors; ++c) {
+          const auto& conn = kPoseConnections[c];
+          if (conn.first >= num_landmarks || conn.second >= num_landmarks) continue;
+          cv::Point p1, p2;
+          if (point_of(conn.first, &p1) && point_of(conn.second, &p2)) {
+            cv::line(dst_mat, p1, p2, kBoneColors[c], kBoneThickness, cv::LINE_AA);
+          }
+        }
+        for (int i = 0; i < num_landmarks; ++i) {
+          cv::Point pt;
+          if (!point_of(i, &pt)) continue;
+          cv::circle(dst_mat, pt, kKeypointRadius + 1, cv::Scalar(0, 0, 0), -1, cv::LINE_AA);
+          cv::circle(dst_mat, pt, kKeypointRadius, cv::Scalar(0, 255, 0), -1, cv::LINE_AA);
+        }
+      }
+    };
+
+    // Render unnormalized landmarks if present.
+    if (cc->Inputs().HasTag("POSE_LANDMARKS") &&
+        !cc->Inputs().Tag("POSE_LANDMARKS").IsEmpty()) {
+      const auto& pose_landmarks =
+          cc->Inputs().Tag("POSE_LANDMARKS").Get<std::vector<mediapipe::LandmarkList>>();
       for (const auto& landmarks : pose_landmarks) {
         const int num_landmarks = landmarks.landmark_size();
-
         auto point_of = [&](int idx, cv::Point* pt) -> bool {
           const auto& lm = landmarks.landmark(idx);
           if (lm.visibility() < kVisibilityThreshold) return false;
@@ -115,29 +163,27 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
           *pt = cv::Point(x, y);
           return true;
         };
+        draw_skeleton(num_landmarks, point_of);
+      }
+    }
 
-        // Bones.
-        for (int c = 0; c < kNumBoneColors; ++c) {
-          const auto& conn = kPoseConnections[c];
-          if (conn.first >= num_landmarks || conn.second >= num_landmarks) {
-            continue;
-          }
-          cv::Point p1, p2;
-          if (point_of(conn.first, &p1) && point_of(conn.second, &p2)) {
-            cv::line(mat, p1, p2, kBoneColors[c], kBoneThickness, cv::LINE_AA);
-          }
-        }
-
-        // Keypoints: filled dot with a dark outline so they read on any
-        // background.
-        for (int i = 0; i < num_landmarks; ++i) {
-          cv::Point pt;
-          if (!point_of(i, &pt)) continue;
-          cv::circle(mat, pt, kKeypointRadius + 1, cv::Scalar(0, 0, 0), -1,
-                     cv::LINE_AA);
-          cv::circle(mat, pt, kKeypointRadius, cv::Scalar(0, 255, 0), -1,
-                     cv::LINE_AA);
-        }
+    // Render normalized landmarks if present.
+    if (cc->Inputs().HasTag("NORM_LANDMARKS") &&
+        !cc->Inputs().Tag("NORM_LANDMARKS").IsEmpty()) {
+      const auto& norm_landmarks =
+          cc->Inputs().Tag("NORM_LANDMARKS").Get<std::vector<mediapipe::NormalizedLandmarkList>>();
+      for (const auto& landmarks : norm_landmarks) {
+        const int num_landmarks = landmarks.landmark_size();
+        auto point_of = [&](int idx, cv::Point* pt) -> bool {
+          const auto& lm = landmarks.landmark(idx);
+          if (lm.visibility() < kVisibilityThreshold) return false;
+          int x = static_cast<int>(lm.x() * width);
+          int y = static_cast<int>(lm.y() * height);
+          if (x < 0 || x >= width || y < 0 || y >= height) return false;
+          *pt = cv::Point(x, y);
+          return true;
+        };
+        draw_skeleton(num_landmarks, point_of);
       }
     }
 
