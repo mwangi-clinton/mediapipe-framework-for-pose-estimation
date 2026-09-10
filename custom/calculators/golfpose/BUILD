@@ -73,8 +73,25 @@ cc_library(
 )
 
 cc_library(
+    name = "dekr_heatmap_decoding_calculator",
+    srcs = ["dekr_heatmap_decoding_calculator.cc"],
+    hdrs = ["dekr_heatmap_decoding_calculator.h"],
+    alwayslink = 1,
+    deps = [
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:ret_check",
+        "//mediapipe/framework/port:status",
+    ],
+)
+
+cc_library(
     name = "golfpose_calculators",
     deps = [
+        ":dekr_heatmap_decoding_calculator",
         ":golfpose_detection_renderer_calculator",
         ":golfpose_detector_2cls_postprocessing_calculator",
         ":golfpose_detector_postprocessing_calculator",
