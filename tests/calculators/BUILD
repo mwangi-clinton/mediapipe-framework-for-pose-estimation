@@ -132,3 +132,18 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "dekr_heatmap_decoding_calculator_test",
+    srcs = ["dekr_heatmap_decoding_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/golfpose:dekr_heatmap_decoding_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+
