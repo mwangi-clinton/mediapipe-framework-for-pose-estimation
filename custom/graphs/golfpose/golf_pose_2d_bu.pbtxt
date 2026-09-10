@@ -8,13 +8,18 @@
 # from the full frame without any cropping step.
 #
 # NOTE: DEKR models must be converted from .pth to .tflite before use.
+#   make convert-dekr-all VENV=~/main-venv
 #   Person model: golfpose_person_dekr.tflite (from golfpose_person_dekr.pth)
 #   Club model:   golfpose_club_dekr.tflite   (from golfpose_club_dekr.pth)
 #
-# DEKR input expected: [1, H, W, 3] normalized RGB image (ImageNet stats).
-# DEKR output: heatmaps [1, num_joints, H/4, W/4] + offset fields.
-# Decoding is handled by a dedicated DEKR decoder (future work — currently
-# reuses KeypointDecodingCalculator as a placeholder).
+# DEKR model I/O:
+#   Input:  [1, H, W, 3]       float32 NHWC image (ImageNet-normalised, baked in)
+#   Output: heatmaps      [1, K, H/4, W/4]   — per-joint confidence maps
+#           displacements [1, K*2, H/4, W/4] — offset fields (reserved)
+#
+# Decoding: DekrHeatmapDecodingCalculator (custom/calculators/golfpose/)
+#   Argmax + 3×3 weighted-centroid sub-pixel refinement, single-instance.
+#   Emits NormalizedLandmarkList; score_threshold=0.1 by default.
 
 input_stream: "IMAGE:input_video"
 
@@ -79,11 +84,11 @@ node {
 }
 
 # ── Step 4a: Decode person keypoints ─────────────────────────────────────────
+# DekrHeatmapDecodingCalculator: argmax + 3×3 sub-pixel refinement on the
+# [1, 17, 160, 160] heatmap tensor. Outputs normalised (x, y) in [0, 1].
 node {
-  calculator: "KeypointDecodingCalculator"
+  calculator: "DekrHeatmapDecodingCalculator"
   input_stream: "TENSORS:person_heatmap_tensors"
-  input_stream: "CENTERS:person_centers"
-  input_stream: "SCALES:person_scales"
   output_stream: "POSE_LANDMARKS:person_pose_landmarks"
 }
 
@@ -111,11 +116,10 @@ node {
 }
 
 # ── Step 4b: Decode club keypoints ────────────────────────────────────────────
+# Same decoder; K=5, heatmap is [1, 5, 160, 160].
 node {
-  calculator: "KeypointDecodingCalculator"
+  calculator: "DekrHeatmapDecodingCalculator"
   input_stream: "TENSORS:club_heatmap_tensors"
-  input_stream: "CENTERS:club_centers"
-  input_stream: "SCALES:club_scales"
   output_stream: "POSE_LANDMARKS:club_pose_landmarks"
 }
 
