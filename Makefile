@@ -42,7 +42,7 @@ test-model:
 		exit 1; \
 	fi; \
 	echo "Using virtual environment: $$VENV_PATH"; \
-	source "$$VENV_PATH/bin/activate" && python3 tests/model/test_yolox_detector_tflite.py
+	source "$$VENV_PATH/bin/activate" && python3 -m unittest discover -s tests/model -p "test_*.py" -v
 
 test: test-model
 	@echo "Running tests inside MediaPipe submodule using Bazel $(BAZEL_VERSION)..."
@@ -68,6 +68,29 @@ convert-detector:
 		--config "$(CONFIG)" \
 		--checkpoint "$(CHECKPOINT)" \
 		--output "$(OUTPUT_DETECTOR)" \
+		--validate
+
+# YOLOX-S 2-class detector (golfer + club bboxes separately)
+CONFIG_2CLS   ?= /home/clinton-mwangi/projects/open-source-projects/GolfPose/configs/mmdet/golfpose_detector_2cls_yolox_s.py
+CHECKPOINT_2CLS ?= /home/clinton-mwangi/model-zoo/golfpose/golfpose_detector_2cls_yolox_s.pth
+OUTPUT_DETECTOR_2CLS ?= models/weights/golfpose_detector_2cls_yolox_s.tflite
+
+convert-detector-2cls:
+	@if [ -z "$(VENV)" ]; then \
+		read -p "Enter path to python virtual environment (e.g. ~/main-venv): " VENV_PATH; \
+	else \
+		VENV_PATH="$(VENV)"; \
+	fi; \
+	VENV_PATH=$${VENV_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$VENV_PATH/bin/activate" ]; then \
+		echo "Error: Virtual environment not found at $$VENV_PATH/bin/activate"; \
+		exit 1; \
+	fi; \
+	echo "Using virtual environment: $$VENV_PATH"; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_yolox_detector_to_tflite.py \
+		--config "$(CONFIG_2CLS)" \
+		--checkpoint "$(CHECKPOINT_2CLS)" \
+		--output "$(OUTPUT_DETECTOR_2CLS)" \
 		--validate
 
 INPUT_POSE ?= models/weights/efficientnet_b0.pth
@@ -102,7 +125,7 @@ CAMERA_ID ?= 0
 run-webcam: app
 	@echo "Running desktop pose estimation app using webcam $(CAMERA_ID)..."
 	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/pose_estimation/pose_estimation_app \
-	--calculator_graph_config_file=custom/graphs/pose_estimation.pbtxt \
+	--calculator_graph_config_file=custom/graphs/human_pose/pose_estimation.pbtxt \
 	--camera_id=$(CAMERA_ID)
 
 clean:
@@ -114,18 +137,21 @@ app-golfpose-detect:
 	@echo "Building desktop GolfPose detection app..."
 	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //applications/desktop/golfpose_detection:golfpose_detection_app
 
+SCORE_THR ?= 0.001
 run-golfpose-detect-webcam: app-golfpose-detect
-	@echo "Running GolfPose detection app using webcam $(CAMERA_ID)..."
+	@echo "Running GolfPose detection app using webcam $(CAMERA_ID) (score threshold $(SCORE_THR))..."
 	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_detection/golfpose_detection_app \
-	--calculator_graph_config_file=custom/graphs/golfpose_detection.pbtxt \
-	--camera_id=$(CAMERA_ID)
+	--calculator_graph_config_file=custom/graphs/golfpose/golfpose_detection.pbtxt \
+	--camera_id=$(CAMERA_ID) \
+	--score_threshold=$(SCORE_THR)
 
 VIDEO ?= ""
 run-golfpose-detect-video: app-golfpose-detect
-	@echo "Running GolfPose detection app on video $(VIDEO)..."
+	@echo "Running GolfPose detection app on video $(VIDEO) (score threshold $(SCORE_THR))..."
 	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_detection/golfpose_detection_app \
-	--calculator_graph_config_file=custom/graphs/golfpose_detection.pbtxt \
-	--input_video_path=$(VIDEO)
+	--calculator_graph_config_file=custom/graphs/golfpose/golfpose_detection.pbtxt \
+	--input_video_path=$(VIDEO) \
+	--score_threshold=$(SCORE_THR)
 
 .PHONY: build-wasm run-web run-web-lan
 
