@@ -1,0 +1,97 @@
+# MediaPipe graph: GolfPose 2D Top-Down — 1-class path.
+#
+# Pipeline:
+#   Object Detector (1 category: golfer-with-club)
+#       └─► Golfer-with-club Pose Model → 22 keypoints [x, y]
+#
+# This corresponds to the bottom row of the GolfPose architecture diagram.
+# The detector outputs a single bounding box enclosing both the golfer and
+# the club, then the combined pose model estimates 17 person + 5 club keypoints.
+#
+# Detector:  YOLOX-S 1-class  (golfpose_detector_1cls_yolox_s.tflite)
+# Pose model: golfer-with-club HRNet-w48
+#             (golfpose_golfer_hrnetw48.tflite — convert from .pth first)
+
+input_stream: "IMAGE:input_video"
+
+output_stream: "IMAGE:output_video"
+output_stream: "DETECTIONS:detections"
+output_stream: "POSE_LANDMARKS:pose_landmarks"
+
+# ── Throttle ────────────────────────────────────────────────────────────────
+node {
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:output_video"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 2
+      max_in_queue: 1
+    }
+  }
+}
+
+# ── Step 1: Detect single golfer-with-club bounding box ─────────────────────
+# Uses the existing GolfPoseDetectorSubgraph which wraps the 1cls YOLOX model.
+# To switch to Faster R-CNN 1cls: change model_path in
+#   custom/graphs/golfpose/subgraph/golfpose_detector_subgraph.pbtxt
+node {
+  calculator: "GolfPoseDetectorSubgraph"
+  input_stream: "IMAGE:throttled_input_video"
+  output_stream: "DETECTIONS:detections"
+  output_stream: "NORM_RECTS:crop_rects"
+}
+
+# ── Step 2: Crop detected region + UDP preprocess for pose model ─────────────
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:crop_rects"
+  output_stream: "TENSORS:input_tensors"
+  output_stream: "CENTERS:centers"
+  output_stream: "SCALES:scales"
+}
+
+# ── Step 3: Golfer-with-club combined pose inference (22 keypoints) ──────────
+# Model: golfpose_golfer_hrnetw48.tflite (convert from golfpose_golfer_hrnetw48.pth)
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:input_tensors"
+  output_stream: "TENSORS:heatmap_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_golfer_hrnetw48.tflite"
+      delegate { xnnpack { num_threads: 8 } }
+    }
+  }
+}
+
+# ── Step 4: Decode heatmaps → 2D landmarks ──────────────────────────────────
+node {
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:heatmap_tensors"
+  input_stream: "CENTERS:centers"
+  input_stream: "SCALES:scales"
+  output_stream: "POSE_LANDMARKS:pose_landmarks"
+}
+
+# ── Step 5: Render detection box ─────────────────────────────────────────────
+node {
+  calculator: "GolfPoseDetectionRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "DETECTIONS:detections"
+  output_stream: "IMAGE:box_rendered_video"
+}
+
+# ── Step 6: Render pose skeleton ─────────────────────────────────────────────
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:box_rendered_video"
+  input_stream: "POSE_LANDMARKS:pose_landmarks"
+  output_stream: "IMAGE:output_video"
+}

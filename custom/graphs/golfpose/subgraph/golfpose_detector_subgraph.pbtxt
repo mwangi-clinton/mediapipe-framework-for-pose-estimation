@@ -23,7 +23,11 @@ node {
   node_options: {
     [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
       model_path: "../models/weights/golfpose_detector_1cls_yolox_s.tflite"
-      delegate { xnnpack {} }
+      delegate {
+        xnnpack {
+          num_threads: 8
+        }
+      }
     }
   }
 }

@@ -1,0 +1,135 @@
+# MediaPipe graph: GolfPose 2D Bottom-Up (DEKR).
+#
+# Pipeline (no object detector):
+#   Full image → DEKR person model  → 17 person keypoints
+#             → DEKR club model     →  5 club keypoints
+#
+# Bottom-up models detect and localize all people and clubs simultaneously
+# from the full frame without any cropping step.
+#
+# NOTE: DEKR models must be converted from .pth to .tflite before use.
+#   Person model: golfpose_person_dekr.tflite (from golfpose_person_dekr.pth)
+#   Club model:   golfpose_club_dekr.tflite   (from golfpose_club_dekr.pth)
+#
+# DEKR input expected: [1, H, W, 3] normalized RGB image (ImageNet stats).
+# DEKR output: heatmaps [1, num_joints, H/4, W/4] + offset fields.
+# Decoding is handled by a dedicated DEKR decoder (future work — currently
+# reuses KeypointDecodingCalculator as a placeholder).
+
+input_stream: "IMAGE:input_video"
+
+output_stream: "IMAGE:output_video"
+output_stream: "PERSON_POSE_LANDMARKS:person_pose_landmarks"
+output_stream: "CLUB_POSE_LANDMARKS:club_pose_landmarks"
+
+# ── Throttle ────────────────────────────────────────────────────────────────
+node {
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:output_video"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 2
+      max_in_queue: 1
+    }
+  }
+}
+
+# ── Step 1: Preprocess full image for DEKR person model ─────────────────────
+# DEKR uses the full image (no crop). A unit NormalizedRect (full frame) is
+# produced by ImageToNormalizedRectCalculator and passed to UDP preprocessing.
+node {
+  calculator: "ImageToNormalizedRectCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  output_stream: "NORM_RECT:full_frame_rect"
+}
+
+node {
+  calculator: "NormalizedRectToNormalizedRectsCalculator"
+  input_stream: "NORM_RECT:full_frame_rect"
+  output_stream: "NORM_RECTS:full_frame_rects"
+}
+
+# ── Step 2a: Preprocess full image for person DEKR model ────────────────────
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:full_frame_rects"
+  output_stream: "TENSORS:person_input_tensors"
+  output_stream: "CENTERS:person_centers"
+  output_stream: "SCALES:person_scales"
+}
+
+# ── Step 3a: DEKR person inference (17 person keypoints) ────────────────────
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:person_input_tensors"
+  output_stream: "TENSORS:person_heatmap_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_person_dekr.tflite"
+      delegate { xnnpack { num_threads: 8 } }
+    }
+  }
+}
+
+# ── Step 4a: Decode person keypoints ─────────────────────────────────────────
+node {
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:person_heatmap_tensors"
+  input_stream: "CENTERS:person_centers"
+  input_stream: "SCALES:person_scales"
+  output_stream: "POSE_LANDMARKS:person_pose_landmarks"
+}
+
+# ── Step 2b: Preprocess full image for club DEKR model ──────────────────────
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:full_frame_rects"
+  output_stream: "TENSORS:club_input_tensors"
+  output_stream: "CENTERS:club_centers"
+  output_stream: "SCALES:club_scales"
+}
+
+# ── Step 3b: DEKR club inference (5 club keypoints) ─────────────────────────
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:club_input_tensors"
+  output_stream: "TENSORS:club_heatmap_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_club_dekr.tflite"
+      delegate { xnnpack { num_threads: 8 } }
+    }
+  }
+}
+
+# ── Step 4b: Decode club keypoints ────────────────────────────────────────────
+node {
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:club_heatmap_tensors"
+  input_stream: "CENTERS:club_centers"
+  input_stream: "SCALES:club_scales"
+  output_stream: "POSE_LANDMARKS:club_pose_landmarks"
+}
+
+# ── Step 5: Render both pose skeletons ───────────────────────────────────────
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "POSE_LANDMARKS:person_pose_landmarks"
+  output_stream: "IMAGE:person_pose_rendered_video"
+}
+
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:person_pose_rendered_video"
+  input_stream: "POSE_LANDMARKS:club_pose_landmarks"
+  output_stream: "IMAGE:output_video"
+}

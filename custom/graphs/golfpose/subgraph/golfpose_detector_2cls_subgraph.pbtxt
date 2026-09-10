@@ -1,0 +1,51 @@
+# MediaPipe subgraph for the GolfPose YOLOX-S 2-class detector.
+# Detects golfer (person) and club as two separate bounding boxes.
+#
+# Outputs:
+#   PERSON_DETECTIONS / PERSON_NORM_RECTS  — golfer bounding box(es)
+#   CLUB_DETECTIONS   / CLUB_NORM_RECTS   — club  bounding box(es)
+
+type: "GolfPoseDetector2clsSubgraph"
+
+input_stream: "IMAGE:image"
+
+output_stream: "PERSON_DETECTIONS:person_detections"
+output_stream: "CLUB_DETECTIONS:club_detections"
+output_stream: "PERSON_NORM_RECTS:person_crop_rects"
+output_stream: "CLUB_NORM_RECTS:club_crop_rects"
+
+# Preprocess: letterbox resize to 640×640 + float conversion
+node {
+  calculator: "GolfPoseDetectorPreprocessingCalculator"
+  input_stream: "IMAGE:image"
+  output_stream: "TENSORS:input_tensors"
+  output_stream: "PAD_INFO:pad_info"
+}
+
+# Inference: 2-class YOLOX-S detector
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:input_tensors"
+  output_stream: "TENSORS:detection_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_detector_2cls_yolox_s.tflite"
+      delegate {
+        xnnpack {
+          num_threads: 8
+        }
+      }
+    }
+  }
+}
+
+# Postprocess: per-class NMS → separate person + club streams
+node {
+  calculator: "GolfPoseDetector2clsPostprocessingCalculator"
+  input_stream: "TENSORS:detection_tensors"
+  input_stream: "PAD_INFO:pad_info"
+  output_stream: "PERSON_DETECTIONS:person_detections"
+  output_stream: "CLUB_DETECTIONS:club_detections"
+  output_stream: "PERSON_NORM_RECTS:person_crop_rects"
+  output_stream: "CLUB_NORM_RECTS:club_crop_rects"
+}

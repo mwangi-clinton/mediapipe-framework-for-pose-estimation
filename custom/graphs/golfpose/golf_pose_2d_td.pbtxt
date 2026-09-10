@@ -1,0 +1,146 @@
+# MediaPipe graph: GolfPose 2D Top-Down — 2-class path.
+#
+# Pipeline:
+#   Object Detector (2 categories: golfer + club)
+#       ├─► Golfer Pose Model  → 17 keypoints  [x, y]
+#       └─► Club Pose Model    →  5 keypoints  [x, y]
+#
+# This is the top row of the GolfPose architecture diagram.
+# The 2cls YOLOX detector produces separate bounding boxes for the golfer and
+# the club; two independent pose models then run on each crop.
+#
+# Detector:   YOLOX-S 2-class  (golfpose_detector_2cls_yolox_s.tflite)
+# Golfer model: golfpose_person_hrnetw48.tflite  (17 keypoints)
+# Club model:   golfpose_club_hrnetw48.tflite    ( 5 keypoints)
+
+input_stream: "IMAGE:input_video"
+
+output_stream: "IMAGE:output_video"
+output_stream: "PERSON_DETECTIONS:person_detections"
+output_stream: "CLUB_DETECTIONS:club_detections"
+output_stream: "PERSON_POSE_LANDMARKS:person_pose_landmarks"
+output_stream: "CLUB_POSE_LANDMARKS:club_pose_landmarks"
+
+# ── Throttle ────────────────────────────────────────────────────────────────
+node {
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:output_video"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 2
+      max_in_queue: 1
+    }
+  }
+}
+
+# ── Step 1: Detect separate golfer + club bounding boxes ─────────────────────
+node {
+  calculator: "GolfPoseDetector2clsSubgraph"
+  input_stream: "IMAGE:throttled_input_video"
+  output_stream: "PERSON_DETECTIONS:person_detections"
+  output_stream: "CLUB_DETECTIONS:club_detections"
+  output_stream: "PERSON_NORM_RECTS:person_crop_rects"
+  output_stream: "CLUB_NORM_RECTS:club_crop_rects"
+}
+
+# ── Step 2a: Preprocess golfer crop for person pose model ────────────────────
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:person_crop_rects"
+  output_stream: "TENSORS:person_input_tensors"
+  output_stream: "CENTERS:person_centers"
+  output_stream: "SCALES:person_scales"
+}
+
+# ── Step 3a: Golfer pose inference (17 keypoints) ────────────────────────────
+# Model: golfpose_person_hrnetw48.tflite (convert from golfpose_person_hrnetw48.pth)
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:person_input_tensors"
+  output_stream: "TENSORS:person_heatmap_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_person_hrnetw48.tflite"
+      delegate { xnnpack { num_threads: 8 } }
+    }
+  }
+}
+
+# ── Step 4a: Decode golfer heatmaps ─────────────────────────────────────────
+node {
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:person_heatmap_tensors"
+  input_stream: "CENTERS:person_centers"
+  input_stream: "SCALES:person_scales"
+  output_stream: "POSE_LANDMARKS:person_pose_landmarks"
+}
+
+# ── Step 2b: Preprocess club crop for club pose model ───────────────────────
+node {
+  calculator: "UDPPreprocessingCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECTS:club_crop_rects"
+  output_stream: "TENSORS:club_input_tensors"
+  output_stream: "CENTERS:club_centers"
+  output_stream: "SCALES:club_scales"
+}
+
+# ── Step 3b: Club pose inference (5 keypoints) ───────────────────────────────
+# Model: golfpose_club_hrnetw48.tflite (convert from golfpose_club_hrnetw48.pth)
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:club_input_tensors"
+  output_stream: "TENSORS:club_heatmap_tensors"
+  node_options: {
+    [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
+      model_path: "../models/weights/golfpose_club_hrnetw48.tflite"
+      delegate { xnnpack { num_threads: 8 } }
+    }
+  }
+}
+
+# ── Step 4b: Decode club heatmaps ────────────────────────────────────────────
+node {
+  calculator: "KeypointDecodingCalculator"
+  input_stream: "TENSORS:club_heatmap_tensors"
+  input_stream: "CENTERS:club_centers"
+  input_stream: "SCALES:club_scales"
+  output_stream: "POSE_LANDMARKS:club_pose_landmarks"
+}
+
+# ── Step 5: Render detection boxes ──────────────────────────────────────────
+node {
+  calculator: "GolfPoseDetectionRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "DETECTIONS:person_detections"
+  output_stream: "IMAGE:person_box_rendered_video"
+}
+
+node {
+  calculator: "GolfPoseDetectionRendererCalculator"
+  input_stream: "IMAGE:person_box_rendered_video"
+  input_stream: "DETECTIONS:club_detections"
+  output_stream: "IMAGE:all_box_rendered_video"
+}
+
+# ── Step 6: Render both pose skeletons ───────────────────────────────────────
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:all_box_rendered_video"
+  input_stream: "POSE_LANDMARKS:person_pose_landmarks"
+  output_stream: "IMAGE:person_pose_rendered_video"
+}
+
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:person_pose_rendered_video"
+  input_stream: "POSE_LANDMARKS:club_pose_landmarks"
+  output_stream: "IMAGE:output_video"
+}
