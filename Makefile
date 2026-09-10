@@ -45,6 +45,8 @@ help:
 	@echo ""
 
 # Helper macro to resolve and validate the Python virtual environment
+VENV ?= $(VIRTUAL_ENV)
+
 define CHECK_VENV
 	@if [ -z "$(VENV)" ]; then \
 		read -p "Enter path to python virtual environment (e.g. ~/main-venv): " VENV_PATH; \
@@ -74,17 +76,26 @@ convert-detector:
 	$(CHECK_VENV); \
 	CONFIG_PATH="$(CONFIG)"; \
 	if [ -z "$$CONFIG_PATH" ] || [ ! -f "$$CONFIG_PATH" ]; then \
+		read -p "Enter path to detector config (.py): " CONFIG_PATH; \
+		CONFIG_PATH=$${CONFIG_PATH/#\~/$${HOME}}; \
+	fi; \
+	if [ -z "$$CONFIG_PATH" ] || [ ! -f "$$CONFIG_PATH" ]; then \
 		echo "Error: GolfPose detector config not found at '$$CONFIG_PATH'."; \
 		echo "Please clone the GolfPose repository and specify its path:"; \
-		echo "  make convert-detector GOLFPOSE_DIR=/path/to/GolfPose CHECKPOINT=/path/to/golfpose_detector_1cls_yolox_s.pth VENV=~/main-venv"; \
-		echo "or provide CONFIG=/path/to/golfpose_detector_1cls_yolox_s.py directly."; \
+		echo "  make convert-detector GOLFPOSE_DIR=/path/to/GolfPose"; \
 		exit 1; \
 	fi; \
 	CKPT_PATH="$(CHECKPOINT)"; \
-	if [ -z "$$CKPT_PATH" ] || [ ! -f "$$CKPT_PATH" ]; then \
+	if [ -z "$$CKPT_PATH" ]; then \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+		ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+		CKPT_PATH="$$ZOO_PATH/golfpose_detector_1cls_yolox_s.pth"; \
+	fi; \
+	CKPT_PATH=$${CKPT_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PATH" ]; then \
 		echo "Error: Detector checkpoint not found at '$$CKPT_PATH'."; \
-		echo "Please provide the checkpoint path:"; \
-		echo "  make convert-detector CHECKPOINT=/path/to/golfpose_detector_1cls_yolox_s.pth ..."; \
+		echo "Please download the model from the GolfPose repository and provide it:"; \
+		echo "  make convert-detector CHECKPOINT=/path/to/golfpose_detector_1cls_yolox_s.pth"; \
 		exit 1; \
 	fi; \
 	mkdir -p $(dir $(OUTPUT_DETECTOR)); \
@@ -104,17 +115,26 @@ convert-detector-2cls:
 	$(CHECK_VENV); \
 	CONFIG_PATH="$(CONFIG_2CLS)"; \
 	if [ -z "$$CONFIG_PATH" ] || [ ! -f "$$CONFIG_PATH" ]; then \
+		read -p "Enter path to 2-class detector config (.py): " CONFIG_PATH; \
+		CONFIG_PATH=$${CONFIG_PATH/#\~/$${HOME}}; \
+	fi; \
+	if [ -z "$$CONFIG_PATH" ] || [ ! -f "$$CONFIG_PATH" ]; then \
 		echo "Error: GolfPose 2-class detector config not found at '$$CONFIG_PATH'."; \
 		echo "Please clone the GolfPose repository and specify its path:"; \
-		echo "  make convert-detector-2cls GOLFPOSE_DIR=/path/to/GolfPose CHECKPOINT_2CLS=/path/to/golfpose_detector_2cls_yolox_s.pth VENV=~/main-venv"; \
-		echo "or provide CONFIG_2CLS=/path/to/golfpose_detector_2cls_yolox_s.py directly."; \
+		echo "  make convert-detector-2cls GOLFPOSE_DIR=/path/to/GolfPose"; \
 		exit 1; \
 	fi; \
 	CKPT_PATH="$(CHECKPOINT_2CLS)"; \
-	if [ -z "$$CKPT_PATH" ] || [ ! -f "$$CKPT_PATH" ]; then \
+	if [ -z "$$CKPT_PATH" ]; then \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+		ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+		CKPT_PATH="$$ZOO_PATH/golfpose_detector_2cls_yolox_s.pth"; \
+	fi; \
+	CKPT_PATH=$${CKPT_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PATH" ]; then \
 		echo "Error: 2-class detector checkpoint not found at '$$CKPT_PATH'."; \
-		echo "Please provide the checkpoint path:"; \
-		echo "  make convert-detector-2cls CHECKPOINT_2CLS=/path/to/golfpose_detector_2cls_yolox_s.pth ..."; \
+		echo "Please download the model from the GolfPose repository and provide it:"; \
+		echo "  make convert-detector-2cls CHECKPOINT_2CLS=/path/to/golfpose_detector_2cls_yolox_s.pth"; \
 		exit 1; \
 	fi; \
 	mkdir -p $(dir $(OUTPUT_DETECTOR_2CLS)); \
@@ -134,9 +154,16 @@ WIDTH       ?= 192
 convert-pose:
 	$(CHECK_VENV); \
 	INPUT_PATH="$(INPUT_POSE)"; \
+	if [ -z "$$INPUT_PATH" ]; then \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+		ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+		INPUT_PATH="$$ZOO_PATH/efficientnet_b0.pth"; \
+	fi; \
+	INPUT_PATH=$${INPUT_PATH/#\~/$${HOME}}; \
 	if [ ! -f "$$INPUT_PATH" ]; then \
 		echo "Error: Pose model checkpoint not found at '$$INPUT_PATH'."; \
-		echo "Please provide INPUT_POSE=/path/to/efficientnet_b0.pth"; \
+		echo "Please download the model from the GolfPose repository and provide it:"; \
+		echo "  make convert-pose INPUT_POSE=/path/to/efficientnet_b0.pth"; \
 		exit 1; \
 	fi; \
 	mkdir -p $(dir $(OUTPUT_POSE)); \
@@ -158,11 +185,16 @@ QUANT_DEKR         ?= none
 convert-dekr-person:
 	$(CHECK_VENV); \
 	CKPT_PATH="$(CHECKPOINT_PERSON)"; \
-	if [ -z "$$CKPT_PATH" ] || [ ! -f "$$CKPT_PATH" ]; then \
+	if [ -z "$$CKPT_PATH" ]; then \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+		ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+		CKPT_PATH="$$ZOO_PATH/golfpose_person_dekr.pth"; \
+	fi; \
+	CKPT_PATH=$${CKPT_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PATH" ]; then \
 		echo "Error: DEKR person checkpoint not found at '$$CKPT_PATH'."; \
-		echo "Please provide the checkpoint path:"; \
-		echo "  make convert-dekr-person CHECKPOINT_PERSON=/path/to/golfpose_person_dekr.pth VENV=~/main-venv"; \
-		echo "or pass MODEL_ZOO=/path/to/model-zoo/golfpose"; \
+		echo "Please download the model from the GolfPose repository and provide its path:"; \
+		echo "  make convert-dekr-person CHECKPOINT_PERSON=/path/to/golfpose_person_dekr.pth"; \
 		exit 1; \
 	fi; \
 	mkdir -p $(dir $(OUTPUT_PERSON_DEKR)); \
@@ -177,11 +209,16 @@ convert-dekr-person:
 convert-dekr-club:
 	$(CHECK_VENV); \
 	CKPT_PATH="$(CHECKPOINT_CLUB)"; \
-	if [ -z "$$CKPT_PATH" ] || [ ! -f "$$CKPT_PATH" ]; then \
+	if [ -z "$$CKPT_PATH" ]; then \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+		ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+		CKPT_PATH="$$ZOO_PATH/golfpose_club_dekr.pth"; \
+	fi; \
+	CKPT_PATH=$${CKPT_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PATH" ]; then \
 		echo "Error: DEKR club checkpoint not found at '$$CKPT_PATH'."; \
-		echo "Please provide the checkpoint path:"; \
-		echo "  make convert-dekr-club CHECKPOINT_CLUB=/path/to/golfpose_club_dekr.pth VENV=~/main-venv"; \
-		echo "or pass MODEL_ZOO=/path/to/model-zoo/golfpose"; \
+		echo "Please download the model from the GolfPose repository and provide its path:"; \
+		echo "  make convert-dekr-club CHECKPOINT_CLUB=/path/to/golfpose_club_dekr.pth"; \
 		exit 1; \
 	fi; \
 	mkdir -p $(dir $(OUTPUT_CLUB_DEKR)); \
@@ -193,10 +230,46 @@ convert-dekr-club:
 		--validate
 
 # Convert both DEKR models in sequence
-convert-dekr-all: convert-dekr-person convert-dekr-club
-	@echo "Both DEKR models converted successfully:"
-	@echo "  Person: $(OUTPUT_PERSON_DEKR)"
-	@echo "  Club:   $(OUTPUT_CLUB_DEKR)"
+convert-dekr-all:
+	$(CHECK_VENV); \
+	if [ -n "$(MODEL_ZOO)" ]; then \
+		ZOO_PATH="$(MODEL_ZOO)"; \
+	else \
+		read -p "Enter path to folder containing GolfPose models (e.g. ~/model-zoo/golfpose): " ZOO_PATH; \
+	fi; \
+	ZOO_PATH=$${ZOO_PATH/#\~/$${HOME}}; \
+	CKPT_PERSON="$(CHECKPOINT_PERSON)"; \
+	if [ -z "$$CKPT_PERSON" ]; then CKPT_PERSON="$$ZOO_PATH/golfpose_person_dekr.pth"; fi; \
+	CKPT_PERSON=$${CKPT_PERSON/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PERSON" ]; then \
+		echo "Error: DEKR person checkpoint not found at '$$CKPT_PERSON'."; \
+		echo "Please download the models from the GolfPose repository."; \
+		exit 1; \
+	fi; \
+	CKPT_CLUB="$(CHECKPOINT_CLUB)"; \
+	if [ -z "$$CKPT_CLUB" ]; then CKPT_CLUB="$$ZOO_PATH/golfpose_club_dekr.pth"; fi; \
+	CKPT_CLUB=$${CKPT_CLUB/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_CLUB" ]; then \
+		echo "Error: DEKR club checkpoint not found at '$$CKPT_CLUB'."; \
+		echo "Please download the models from the GolfPose repository."; \
+		exit 1; \
+	fi; \
+	mkdir -p $(dir $(OUTPUT_PERSON_DEKR)) $(dir $(OUTPUT_CLUB_DEKR)); \
+	echo "Converting DEKR person model → $(OUTPUT_PERSON_DEKR)..."; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_dekr_to_tflite.py \
+		--checkpoint "$$CKPT_PERSON" \
+		--output     "$(OUTPUT_PERSON_DEKR)" \
+		--quantization $(QUANT_DEKR) \
+		--validate && \
+	echo "Converting DEKR club model → $(OUTPUT_CLUB_DEKR)..."; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_dekr_to_tflite.py \
+		--checkpoint "$$CKPT_CLUB" \
+		--output     "$(OUTPUT_CLUB_DEKR)" \
+		--quantization $(QUANT_DEKR) \
+		--validate && \
+	echo "Both DEKR models converted successfully:" && \
+	echo "  Person: $(OUTPUT_PERSON_DEKR)" && \
+	echo "  Club:   $(OUTPUT_CLUB_DEKR)"
 
 
 # Build Targets & Applications
