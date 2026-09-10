@@ -90,9 +90,11 @@ cc_library(
 cc_library(
     name = "golf_pose_2d_bu_graph",
     deps = [
-        "//custom/calculators/postprocessing:keypoint_decoding_calculator",
+        "//custom/calculators/golfpose:dekr_heatmap_decoding_calculator",
         "//custom/calculators/postprocessing:pose_renderer_calculator",
+        "//custom/calculators/preprocessing:full_image_rect_calculator",
         "//custom/calculators/preprocessing:udp_preprocessing_calculator",
+        "//mediapipe/calculators/core:constant_side_packet_calculator",
         "//mediapipe/calculators/core:flow_limiter_calculator",
         "//mediapipe/calculators/tensor:inference_calculator",
     ],

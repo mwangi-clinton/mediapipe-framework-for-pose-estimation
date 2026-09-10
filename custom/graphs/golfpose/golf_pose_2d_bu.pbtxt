@@ -45,27 +45,36 @@ node {
   }
 }
 
-# ── Step 1: Preprocess full image for DEKR person model ─────────────────────
+# ── Step 1: Preprocess full image for DEKR models ───────────────────────────
 # DEKR uses the full image (no crop). A unit NormalizedRect (full frame) is
-# produced by ImageToNormalizedRectCalculator and passed to UDP preprocessing.
+# produced by FullImageRectCalculator and passed to UDP preprocessing.
 node {
-  calculator: "ImageToNormalizedRectCalculator"
+  calculator: "FullImageRectCalculator"
   input_stream: "IMAGE:throttled_input_video"
-  output_stream: "NORM_RECT:full_frame_rect"
-}
-
-node {
-  calculator: "NormalizedRectToNormalizedRectsCalculator"
-  input_stream: "NORM_RECT:full_frame_rect"
   output_stream: "NORM_RECTS:full_frame_rects"
 }
 
-# ── Step 2a: Preprocess full image for person DEKR model ────────────────────
+# ── Dynamic side packet: 640x640 input resolution for DEKR models ───────────
+node {
+  calculator: "ConstantSidePacketCalculator"
+  output_side_packet: "PACKET:0:dekr_input_width"
+  output_side_packet: "PACKET:1:dekr_input_height"
+  options: {
+    [mediapipe.ConstantSidePacketCalculatorOptions.ext]: {
+      packet { int_value: 640 }
+      packet { int_value: 640 }
+    }
+  }
+}
+
+# ── Step 2: Preprocess full image for DEKR models (640x640) ──────────────────
 node {
   calculator: "UDPPreprocessingCalculator"
   input_stream: "IMAGE:throttled_input_video"
   input_stream: "NORM_RECTS:full_frame_rects"
-  output_stream: "TENSORS:person_input_tensors"
+  input_side_packet: "TARGET_WIDTH:dekr_input_width"
+  input_side_packet: "TARGET_HEIGHT:dekr_input_height"
+  output_stream: "TENSORS:dekr_input_tensors"
   output_stream: "CENTERS:person_centers"
   output_stream: "SCALES:person_scales"
 }
@@ -73,7 +82,7 @@ node {
 # ── Step 3a: DEKR person inference (17 person keypoints) ────────────────────
 node {
   calculator: "InferenceCalculator"
-  input_stream: "TENSORS:person_input_tensors"
+  input_stream: "TENSORS:dekr_input_tensors"
   output_stream: "TENSORS:person_heatmap_tensors"
   node_options: {
     [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
@@ -89,23 +98,13 @@ node {
 node {
   calculator: "DekrHeatmapDecodingCalculator"
   input_stream: "TENSORS:person_heatmap_tensors"
-  output_stream: "POSE_LANDMARKS:person_pose_landmarks"
-}
-
-# ── Step 2b: Preprocess full image for club DEKR model ──────────────────────
-node {
-  calculator: "UDPPreprocessingCalculator"
-  input_stream: "IMAGE:throttled_input_video"
-  input_stream: "NORM_RECTS:full_frame_rects"
-  output_stream: "TENSORS:club_input_tensors"
-  output_stream: "CENTERS:club_centers"
-  output_stream: "SCALES:club_scales"
+  output_stream: "NORM_LANDMARKS:person_pose_landmarks"
 }
 
 # ── Step 3b: DEKR club inference (5 club keypoints) ─────────────────────────
 node {
   calculator: "InferenceCalculator"
-  input_stream: "TENSORS:club_input_tensors"
+  input_stream: "TENSORS:dekr_input_tensors"
   output_stream: "TENSORS:club_heatmap_tensors"
   node_options: {
     [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
@@ -120,20 +119,20 @@ node {
 node {
   calculator: "DekrHeatmapDecodingCalculator"
   input_stream: "TENSORS:club_heatmap_tensors"
-  output_stream: "POSE_LANDMARKS:club_pose_landmarks"
+  output_stream: "NORM_LANDMARKS:club_pose_landmarks"
 }
 
 # ── Step 5: Render both pose skeletons ───────────────────────────────────────
 node {
   calculator: "PoseRendererCalculator"
   input_stream: "IMAGE:throttled_input_video"
-  input_stream: "POSE_LANDMARKS:person_pose_landmarks"
+  input_stream: "NORM_LANDMARKS:person_pose_landmarks"
   output_stream: "IMAGE:person_pose_rendered_video"
 }
 
 node {
   calculator: "PoseRendererCalculator"
   input_stream: "IMAGE:person_pose_rendered_video"
-  input_stream: "POSE_LANDMARKS:club_pose_landmarks"
+  input_stream: "NORM_LANDMARKS:club_pose_landmarks"
   output_stream: "IMAGE:output_video"
 }
