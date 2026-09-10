@@ -111,5 +111,65 @@ class TestGolfPoseYOLOXDetectorTFLite(unittest.TestCase):
             self.assertAlmostEqual(orig_norm_y, unpad_norm_y, places=5)
 
 
+class TestGolfPoseYOLOX2clsDetectorTFLite(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        repo_root = pathlib.Path(__file__).resolve().parents[2]
+        cls.model_path = repo_root / "models" / "weights" / "golfpose_detector_2cls_yolox_s.tflite"
+
+    def test_model_file_exists(self):
+        self.assertTrue(self.model_path.exists(), f"Model file not found at {self.model_path}")
+        size_mb = self.model_path.stat().st_size / 1e6
+        self.assertGreater(size_mb, 30.0, f"Model file size ({size_mb:.2f} MB) is unexpectedly small")
+
+    def test_interpreter_loading_and_tensor_signatures(self):
+        import tensorflow as tf
+
+        interpreter = tf.lite.Interpreter(model_path=str(self.model_path))
+        interpreter.allocate_tensors()
+
+        input_details = interpreter.get_input_details()
+        output_details = interpreter.get_output_details()
+
+        # Check input
+        self.assertEqual(len(input_details), 1)
+        inp = input_details[0]
+        np.testing.assert_array_equal(inp["shape"], [1, 640, 640, 3])
+        self.assertEqual(inp["dtype"], np.float32)
+
+        # Check outputs (boxes [1, 8400, 4] and scores [1, 8400, 2])
+        self.assertEqual(len(output_details), 2)
+        shapes = [list(out["shape"]) for out in output_details]
+        self.assertIn([1, 8400, 4], shapes)
+        self.assertIn([1, 8400, 2], shapes)
+
+        for out in output_details:
+            self.assertEqual(out["dtype"], np.float32)
+
+    def test_dummy_inference_execution(self):
+        import tensorflow as tf
+
+        interpreter = tf.lite.Interpreter(model_path=str(self.model_path))
+        interpreter.allocate_tensors()
+
+        input_details = interpreter.get_input_details()
+        output_details = interpreter.get_output_details()
+
+        dummy_input = np.full((1, 640, 640, 3), 114.0, dtype=np.float32)
+        interpreter.set_tensor(input_details[0]["index"], dummy_input)
+        interpreter.invoke()
+
+        for out in output_details:
+            result = interpreter.get_tensor(out["index"])
+            self.assertFalse(np.isnan(result).any(), f"Output {out['name']} contains NaN values")
+            self.assertFalse(np.isinf(result).any(), f"Output {out['name']} contains Inf values")
+
+            # Check scores tensor range [0, 1]
+            if list(out["shape"]) == [1, 8400, 2]:
+                self.assertTrue((result >= 0.0).all(), "Scores contain negative values")
+                self.assertTrue((result <= 1.0).all(), "Scores contain values > 1.0")
+
+
 if __name__ == "__main__":
     unittest.main()
+
