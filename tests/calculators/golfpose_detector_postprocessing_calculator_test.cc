@@ -77,12 +77,12 @@ TEST(GolfPoseDetectorPostprocessingCalculatorTest, NMSAndUnpadding) {
     boxes_ptr[11] = 0.9f;
     scores_ptr[2] = 0.80f;
 
-    // Set candidate 3: Low confidence box below 0.30 threshold (should be ignored)
+    // Set candidate 3: Low confidence box below 0.001 threshold (should be ignored)
     boxes_ptr[12] = 0.3f;
     boxes_ptr[13] = 0.3f;
     boxes_ptr[14] = 0.4f;
     boxes_ptr[15] = 0.4f;
-    scores_ptr[3] = 0.15f;
+    scores_ptr[3] = 0.0005f;
   }
 
   // Padding info: 640x640 input from 1280x720 original

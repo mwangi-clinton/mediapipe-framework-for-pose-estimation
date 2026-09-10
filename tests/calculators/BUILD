@@ -37,6 +37,23 @@ cc_test(
 )
 
 cc_test(
+    name = "golfpose_detector_2cls_postprocessing_calculator_test",
+    srcs = ["golfpose_detector_2cls_postprocessing_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/golfpose:golfpose_detector_2cls_postprocessing_calculator",
+        "//custom/calculators/golfpose:letterbox_padding_info",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:detection_cc_proto",
+        "//mediapipe/framework/formats:location_data_cc_proto",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
     name = "golfpose_detection_renderer_calculator_test",
     srcs = ["golfpose_detection_renderer_calculator_test.cc"],
     linkstatic = 1,
@@ -83,3 +100,35 @@ cc_test(
         "//mediapipe/framework/port:status_matchers",
     ],
 )
+
+cc_test(
+    name = "full_image_rect_calculator_test",
+    srcs = ["full_image_rect_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/preprocessing:full_image_rect_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "pose_renderer_calculator_test",
+    srcs = ["pose_renderer_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/postprocessing:pose_renderer_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:image_frame",
+        "//mediapipe/framework/formats:image_frame_opencv",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:opencv_core",
+        "//mediapipe/framework/port:opencv_imgproc",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+

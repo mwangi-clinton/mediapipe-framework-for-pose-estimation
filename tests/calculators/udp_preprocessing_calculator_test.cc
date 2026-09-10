@@ -95,5 +95,176 @@ TEST(UDPPreprocessingCalculatorTest, ProcessFrameWithDetections) {
   EXPECT_FLOAT_EQ(scales[1], 1.92f);
 }
 
+TEST(UDPPreprocessingCalculatorTest, EmptyNormRectsProducesEmptyOutputs) {
+  mediapipe::CalculatorRunner runner(R"(
+    calculator: "UDPPreprocessingCalculator"
+    input_stream: "IMAGE:image"
+    input_stream: "NORM_RECTS:norm_rects"
+    output_stream: "TENSORS:tensors"
+    output_stream: "CENTERS:centers"
+    output_stream: "SCALES:scales"
+  )");
+
+  const int img_w = 640;
+  const int img_h = 480;
+  auto image_frame = std::make_unique<mediapipe::ImageFrame>(
+      mediapipe::ImageFormat::SRGB, img_w, img_h);
+  auto norm_rects = std::make_unique<std::vector<mediapipe::NormalizedRect>>();
+
+  runner.MutableInputs()->Tag("IMAGE").packets.push_back(
+      mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_RECTS").packets.push_back(
+      mediapipe::Adopt(norm_rects.release()).At(mediapipe::Timestamp(1)));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& tensors_pkts = runner.Outputs().Tag("TENSORS").packets;
+  const auto& centers_pkts = runner.Outputs().Tag("CENTERS").packets;
+  const auto& scales_pkts  = runner.Outputs().Tag("SCALES").packets;
+
+  ASSERT_EQ(tensors_pkts.size(), 1u);
+  ASSERT_EQ(centers_pkts.size(), 1u);
+  ASSERT_EQ(scales_pkts.size(), 1u);
+
+  EXPECT_TRUE(tensors_pkts[0].Get<std::vector<mediapipe::Tensor>>().empty());
+  EXPECT_TRUE(centers_pkts[0].Get<std::vector<float>>().empty());
+  EXPECT_TRUE(scales_pkts[0].Get<std::vector<float>>().empty());
+}
+
+TEST(UDPPreprocessingCalculatorTest, MultipleDetectionsBatch) {
+  mediapipe::CalculatorRunner runner(R"(
+    calculator: "UDPPreprocessingCalculator"
+    input_stream: "IMAGE:image"
+    input_stream: "NORM_RECTS:norm_rects"
+    output_stream: "TENSORS:tensors"
+    output_stream: "CENTERS:centers"
+    output_stream: "SCALES:scales"
+  )");
+
+  const int img_w = 640;
+  const int img_h = 480;
+  auto image_frame = std::make_unique<mediapipe::ImageFrame>(
+      mediapipe::ImageFormat::SRGB, img_w, img_h);
+
+  auto norm_rects = std::make_unique<std::vector<mediapipe::NormalizedRect>>();
+  // Person 1
+  mediapipe::NormalizedRect r1;
+  r1.set_x_center(0.3f);
+  r1.set_y_center(0.4f);
+  r1.set_width(0.2f);
+  r1.set_height(0.6f);
+  norm_rects->push_back(r1);
+
+  // Person 2
+  mediapipe::NormalizedRect r2;
+  r2.set_x_center(0.7f);
+  r2.set_y_center(0.5f);
+  r2.set_width(0.4f);
+  r2.set_height(0.5f);
+  norm_rects->push_back(r2);
+
+  runner.MutableInputs()->Tag("IMAGE").packets.push_back(
+      mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_RECTS").packets.push_back(
+      mediapipe::Adopt(norm_rects.release()).At(mediapipe::Timestamp(1)));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& tensors_pkts = runner.Outputs().Tag("TENSORS").packets;
+  const auto& centers_pkts = runner.Outputs().Tag("CENTERS").packets;
+  const auto& scales_pkts  = runner.Outputs().Tag("SCALES").packets;
+
+  ASSERT_EQ(tensors_pkts.size(), 1u);
+  const auto& tensors = tensors_pkts[0].Get<std::vector<mediapipe::Tensor>>();
+  ASSERT_EQ(tensors.size(), 1u);
+  EXPECT_EQ(tensors[0].shape().dims[0], 2);  // Batch size 2
+  EXPECT_EQ(tensors[0].shape().dims[1], 256);
+  EXPECT_EQ(tensors[0].shape().dims[2], 192);
+  EXPECT_EQ(tensors[0].shape().dims[3], 3);
+
+  const auto& centers = centers_pkts[0].Get<std::vector<float>>();
+  ASSERT_EQ(centers.size(), 4u);
+
+  const auto& scales = scales_pkts[0].Get<std::vector<float>>();
+  ASSERT_EQ(scales.size(), 4u);
+}
+
+TEST(UDPPreprocessingCalculatorTest, CustomTargetDimensionsSidePackets) {
+  mediapipe::CalculatorRunner runner(R"(
+    calculator: "UDPPreprocessingCalculator"
+    input_stream: "IMAGE:image"
+    input_stream: "NORM_RECTS:norm_rects"
+    input_side_packet: "TARGET_WIDTH:target_w"
+    input_side_packet: "TARGET_HEIGHT:target_h"
+    output_stream: "TENSORS:tensors"
+    output_stream: "CENTERS:centers"
+    output_stream: "SCALES:scales"
+  )");
+
+  runner.MutableSidePackets()->Tag("TARGET_WIDTH") = mediapipe::MakePacket<int>(128);
+  runner.MutableSidePackets()->Tag("TARGET_HEIGHT") = mediapipe::MakePacket<int>(160);
+
+  auto image_frame = std::make_unique<mediapipe::ImageFrame>(
+      mediapipe::ImageFormat::SRGB, 640, 480);
+  auto norm_rects = std::make_unique<std::vector<mediapipe::NormalizedRect>>();
+  mediapipe::NormalizedRect rect;
+  rect.set_x_center(0.5f);
+  rect.set_y_center(0.5f);
+  rect.set_width(0.5f);
+  rect.set_height(0.5f);
+  norm_rects->push_back(rect);
+
+  runner.MutableInputs()->Tag("IMAGE").packets.push_back(
+      mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_RECTS").packets.push_back(
+      mediapipe::Adopt(norm_rects.release()).At(mediapipe::Timestamp(1)));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& tensors_pkts = runner.Outputs().Tag("TENSORS").packets;
+  ASSERT_EQ(tensors_pkts.size(), 1u);
+  const auto& tensors = tensors_pkts[0].Get<std::vector<mediapipe::Tensor>>();
+  ASSERT_EQ(tensors.size(), 1u);
+  EXPECT_EQ(tensors[0].shape().dims[0], 1);
+  EXPECT_EQ(tensors[0].shape().dims[1], 160);
+  EXPECT_EQ(tensors[0].shape().dims[2], 128);
+  EXPECT_EQ(tensors[0].shape().dims[3], 3);
+}
+
+TEST(UDPPreprocessingCalculatorTest, ClampedBBoxBeyondBounds) {
+  mediapipe::CalculatorRunner runner(R"(
+    calculator: "UDPPreprocessingCalculator"
+    input_stream: "IMAGE:image"
+    input_stream: "NORM_RECTS:norm_rects"
+    output_stream: "TENSORS:tensors"
+    output_stream: "CENTERS:centers"
+    output_stream: "SCALES:scales"
+  )");
+
+  auto image_frame = std::make_unique<mediapipe::ImageFrame>(
+      mediapipe::ImageFormat::SRGB, 640, 480);
+  auto norm_rects = std::make_unique<std::vector<mediapipe::NormalizedRect>>();
+  // Box crossing right edge of image
+  mediapipe::NormalizedRect rect;
+  rect.set_x_center(0.95f);
+  rect.set_y_center(0.5f);
+  rect.set_width(0.4f);
+  rect.set_height(0.5f);
+  norm_rects->push_back(rect);
+
+  runner.MutableInputs()->Tag("IMAGE").packets.push_back(
+      mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_RECTS").packets.push_back(
+      mediapipe::Adopt(norm_rects.release()).At(mediapipe::Timestamp(1)));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& tensors_pkts = runner.Outputs().Tag("TENSORS").packets;
+  ASSERT_EQ(tensors_pkts.size(), 1u);
+  const auto& tensors = tensors_pkts[0].Get<std::vector<mediapipe::Tensor>>();
+  ASSERT_EQ(tensors.size(), 1u);
+  EXPECT_EQ(tensors[0].shape().dims[0], 1);
+}
+
 }  // namespace
 }  // namespace dsail
