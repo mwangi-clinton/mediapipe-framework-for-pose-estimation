@@ -7,12 +7,13 @@ BAZEL_FLAGS   := --define=MEDIAPIPE_DISABLE_GPU=1
 .PHONY: help \
         convert-detector convert-detector-2cls convert-pose \
         convert-dekr-person convert-dekr-club convert-dekr-all \
-        build app app-golfpose-detect build-wasm \
+        convert-rtmpose \
+        build app app-golfpose-detect app-golfpose-bu build-wasm \
         run-webcam run-golfpose-detect-webcam run-golfpose-detect-video \
+        run-golfpose-bu-webcam run-golfpose-bu-video \
         run-web run-web-lan clean \
         test test-model test-calculators
 
-# Default target
 help:
 	@echo "GolfPose MediaPipe Framework — Available Targets:"
 	@echo ""
@@ -20,6 +21,7 @@ help:
 	@echo "  make convert-detector       Convert GolfPose 1-class YOLOX-S detector to TFLite"
 	@echo "  make convert-detector-2cls  Convert GolfPose 2-class YOLOX-S detector to TFLite"
 	@echo "  make convert-pose           Convert top-down EfficientNet pose model to TFLite"
+	@echo "  make convert-rtmpose        Convert RTMPose top-down model (256x192) to TFLite"
 	@echo "  make convert-dekr-person    Convert bottom-up DEKR person model (17 kpts) to TFLite"
 	@echo "  make convert-dekr-club      Convert bottom-up DEKR club model (5 kpts) to TFLite"
 	@echo "  make convert-dekr-all       Convert all DEKR models in sequence"
@@ -28,12 +30,15 @@ help:
 	@echo "  make build                  Build custom calculators inside MediaPipe submodule"
 	@echo "  make app                    Build native C++ human pose estimation desktop app"
 	@echo "  make app-golfpose-detect    Build native C++ GolfPose detection desktop app"
+	@echo "  make app-golfpose-bu        Build native C++ GolfPose bottom-up (DEKR) desktop app"
 	@echo "  make build-wasm             Compile C++ keypoint decoder to WebAssembly"
 	@echo ""
 	@echo "3. Run / Demo Targets:"
 	@echo "  make run-webcam             Run pose estimation demo on webcam"
 	@echo "  make run-golfpose-detect-webcam  Run GolfPose detection demo on webcam"
 	@echo "  make run-golfpose-detect-video   Run GolfPose detection demo on video"
+	@echo "  make run-golfpose-bu-webcam  Run GolfPose bottom-up demo on webcam (CAMERA_ID)"
+	@echo "  make run-golfpose-bu-video   Run GolfPose bottom-up demo on video (VIDEO)"
 	@echo "  make run-web                Serve WebAssembly browser demo locally"
 	@echo "  make run-web-lan            Serve WebAssembly browser demo on LAN"
 	@echo "  make clean                  Clean Bazel build artifacts"
@@ -44,7 +49,7 @@ help:
 	@echo "  make test-calculators       Run MediaPipe C++ calculator unit tests"
 	@echo ""
 
-# Helper macro to resolve and validate the Python virtual environment
+
 VENV ?= $(VIRTUAL_ENV)
 
 define CHECK_VENV
@@ -61,7 +66,6 @@ define CHECK_VENV
 	fi
 endef
 
-#Model Conversion Targets
 
 GOLFPOSE_DIR ?=
 MODEL_ZOO    ?=
@@ -272,9 +276,35 @@ convert-dekr-all:
 	echo "  Club:   $(OUTPUT_CLUB_DEKR)"
 
 
-# Build Targets & Applications
+#RTMPose top-down model
+# Default points at the trained RTMPose-tiny 256x192 checkpoint in the model-zoo.
+# Override any of the variables on the command line, e.g.:
+#   make convert-rtmpose \
+#       CHECKPOINT_RTMPOSE=~/model-zoo/golfpose/.../best_coco_AP_epoch_180.pth \
+#       OUTPUT_RTMPOSE=models/weights/golfpose_rtmpose_t_256x192.tflite \
+#       QUANT_RTMPOSE=fp16
+CHECKPOINT_RTMPOSE ?= $(HOME)/model-zoo/golfpose/golfpose_trained/rtmpose_t_256x192/best_coco_AP_epoch_180.pth
+OUTPUT_RTMPOSE     ?= $(OUTPUT_DIR)/golfpose_rtmpose_t_256x192.tflite
+QUANT_RTMPOSE      ?= none
 
-
+convert-rtmpose:
+	$(CHECK_VENV); \
+	CKPT_PATH="$(CHECKPOINT_RTMPOSE)"; \
+	CKPT_PATH=$${CKPT_PATH/#\~/$${HOME}}; \
+	if [ ! -f "$$CKPT_PATH" ]; then \
+		echo "Error: RTMPose checkpoint not found at '$$CKPT_PATH'."; \
+		echo "Specify the correct path with:"; \
+		echo "  make convert-rtmpose CHECKPOINT_RTMPOSE=/path/to/best_coco_AP_epoch_N.pth"; \
+		exit 1; \
+	fi; \
+	mkdir -p $(dir $(OUTPUT_RTMPOSE)); \
+	echo "Converting RTMPose model -> $(OUTPUT_RTMPOSE) (quantization: $(QUANT_RTMPOSE))..."; \
+	source "$$VENV_PATH/bin/activate" && python3 scripts/model_conversion/convert_rtmpose_to_tflite.py \
+		--checkpoint "$$CKPT_PATH" \
+		--output     "$(OUTPUT_RTMPOSE)" \
+		--quantization $(QUANT_RTMPOSE) \
+		--input-size 256 192 \
+		--validate
 build:
 	@echo "Building custom calculators inside MediaPipe submodule using Bazel $(BAZEL_VERSION)..."
 	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //custom/calculators/...
@@ -286,6 +316,10 @@ app:
 app-golfpose-detect:
 	@echo "Building desktop GolfPose detection app..."
 	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //applications/desktop/golfpose_detection:golfpose_detection_app
+
+app-golfpose-bu:
+	@echo "Building desktop GolfPose bottom-up (DEKR) pose app..."
+	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //applications/desktop/golfpose_bu:golfpose_bu_app
 
 # Compile keypoint decoder C++ → WebAssembly via Emscripten
 build-wasm:
@@ -316,6 +350,18 @@ run-golfpose-detect-video: app-golfpose-detect
 		--calculator_graph_config_file=custom/graphs/golfpose/golfpose_detection.pbtxt \
 		--input_video_path=$(VIDEO) \
 		--score_threshold=$(SCORE_THR)
+
+run-golfpose-bu-webcam: app-golfpose-bu
+	@echo "Running GolfPose bottom-up pose app using webcam $(CAMERA_ID)..."
+	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_bu/golfpose_bu_app \
+		--calculator_graph_config_file=custom/graphs/golfpose/golf_pose_2d_bu.pbtxt \
+		--camera_id=$(CAMERA_ID)
+
+run-golfpose-bu-video: app-golfpose-bu
+	@echo "Running GolfPose bottom-up pose app on video $(VIDEO)..."
+	cd mediapipe && GLOG_logtostderr=1 bazel-bin/applications/desktop/golfpose_bu/golfpose_bu_app \
+		--calculator_graph_config_file=custom/graphs/golfpose/golf_pose_2d_bu.pbtxt \
+		--input_video_path=$(VIDEO)
 
 # Serve browser demo on localhost
 run-web:
