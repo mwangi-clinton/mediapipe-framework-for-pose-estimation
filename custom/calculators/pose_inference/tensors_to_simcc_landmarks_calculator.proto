@@ -1,0 +1,56 @@
+// Copyright 2026 DeKUT-DSAIL.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto2";
+
+package dsail;
+
+import "mediapipe/framework/calculator_options.proto";
+
+// Options for TensorsToSimCCLandmarksCalculator, which decodes SimCC
+// (RTMCC / RTMPose-style) coordinate-classification tensors into normalized
+// landmarks.
+message TensorsToSimCCLandmarksCalculatorOptions {
+  // Extends CalculatorOptions with the options below. The extension field
+  // number is chosen arbitrarily in a high range to avoid clashing with
+  // first-party MediaPipe extensions.
+  extend mediapipe.CalculatorOptions {
+    optional TensorsToSimCCLandmarksCalculatorOptions ext = 329514783;
+  }
+
+  // Number of keypoints decoded from the SimCC tensors. Default: 17 (COCO).
+  optional int32 num_keypoints = 1 [default = 17];
+
+  // SimCC split ratio: the x-axis tensor has input_width * simcc_split_ratio
+  // bins, the y-axis tensor input_height * simcc_split_ratio bins.
+  // Default: 2.0.
+  optional float simcc_split_ratio = 2 [default = 2.0];
+
+  // Model input width in pixels (x-axis reference for normalization).
+  // Default: 192.
+  optional int32 input_width = 3 [default = 192];
+
+  // Model input height in pixels (y-axis reference for normalization).
+  // Default: 256.
+  optional int32 input_height = 4 [default = 256];
+
+  // Deprecated and inert: the calculator always emits. Tracking-loss
+  // hysteresis lives in LandmarksHoldCalculator. Kept so existing configs
+  // that set it still parse. Default: 0.0.
+  optional float min_avg_visibility = 5 [default = 0.0];
+
+  // Radius (in SimCC bins) of the window around the argmax whose softmax
+  // probability mass forms the per-axis confidence. Default: 5.
+  optional int32 confidence_window_radius = 6 [default = 5];
+}
