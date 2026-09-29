@@ -420,6 +420,15 @@ app-golfpose-bu:
 
 # (WASM target removed)
 
+# Compile RTMCC entire pipeline to WebAssembly via Bazel + Emscripten
+build-rtmcc-wasm:
+	@echo "Compiling RTMCC C++ pipeline → WebAssembly..."
+	cd mediapipe && $(BAZEL_CMD) build -c opt \
+		--config=wasm \
+		--define=MEDIAPIPE_DISABLE_GPU=1 \
+		//applications/web/human_pose/rtmcc:rtmcc_wasm
+	@echo "WASM compilation complete."
+
 CAMERA_ID ?= 0
 SCORE_THR ?= 0.3
 VIDEO     ?= ""
