@@ -67,29 +67,76 @@ absl::Status RunMPPGraph() {
   if (load_video) {
     capture.open(absl::GetFlag(FLAGS_input_video_path));
   } else {
-    capture.open(absl::GetFlag(FLAGS_camera_id));
+    // Force the V4L2 backend: OpenCV's default GStreamer backend is unreliable
+    // on Ubuntu/Wayland (ignores resolution settings, delivers empty frames).
+    capture.open(absl::GetFlag(FLAGS_camera_id), cv::CAP_V4L2);
+    RET_CHECK(capture.isOpened())
+        << "Failed to open webcam " << absl::GetFlag(FLAGS_camera_id)
+        << " via V4L2.";
     // Keep only the newest frame in the driver buffer. Without this the
     // webcam queues several frames and the overlay lags behind real time.
     capture.set(cv::CAP_PROP_BUFFERSIZE, 1);
+    // Set resolution/FPS right after opening, before the first grab — with
+    // GStreamer these were silently ignored ("unhandled property").
+    capture.set(cv::CAP_PROP_FRAME_WIDTH, 640);
+    capture.set(cv::CAP_PROP_FRAME_HEIGHT, 480);
+    capture.set(cv::CAP_PROP_FPS, 30);
+    ABSL_LOG(INFO) << "Webcam opened via V4L2: "
+                   << capture.get(cv::CAP_PROP_FRAME_WIDTH) << "x"
+                   << capture.get(cv::CAP_PROP_FRAME_HEIGHT) << " @ "
+                   << capture.get(cv::CAP_PROP_FPS) << " fps";
   }
   RET_CHECK(capture.isOpened());
 
   cv::VideoWriter writer;
   const bool save_video = !absl::GetFlag(FLAGS_output_video_path).empty();
   if (!save_video) {
-    cv::namedWindow(kWindowName, /*flags=WINDOW_AUTOSIZE*/ 1);
+    cv::namedWindow(kWindowName, cv::WINDOW_NORMAL);
 #if (CV_MAJOR_VERSION >= 3) && (CV_MINOR_VERSION >= 2)
-    capture.set(cv::CAP_PROP_FRAME_WIDTH, 640);
-    capture.set(cv::CAP_PROP_FRAME_HEIGHT, 480);
-    capture.set(cv::CAP_PROP_FPS, 30);
+    if (load_video) {
+      capture.set(cv::CAP_PROP_FRAME_WIDTH, 640);
+      capture.set(cv::CAP_PROP_FRAME_HEIGHT, 480);
+      capture.set(cv::CAP_PROP_FPS, 30);
+    }
 #endif
   }
 
   ABSL_LOG(INFO) << "Start running the calculator graph.";
   ABSL_ASSIGN_OR_RETURN(mediapipe::OutputStreamPoller poller,
                         graph.AddOutputStreamPoller(kOutputStream));
-  ABSL_ASSIGN_OR_RETURN(mediapipe::OutputStreamPoller landmarks_poller,
-                        graph.AddOutputStreamPoller(kLandmarksStream));
+  
+  // Observe landmarks asynchronously so we don't deadlock if the graph drops them
+  ABSL_RETURN_IF_ERROR(graph.ObserveOutputStream(
+      kLandmarksStream,
+      [](const mediapipe::Packet& packet) -> absl::Status {
+        if (packet.IsEmpty()) return absl::OkStatus();
+        if (packet.ValidateAsType<std::vector<mediapipe::LandmarkList>>().ok()) {
+          const auto& landmarks_vec =
+              packet.Get<std::vector<mediapipe::LandmarkList>>();
+          if (!landmarks_vec.empty() && landmarks_vec[0].landmark_size() > 0) {
+            const auto& nose = landmarks_vec[0].landmark(0);
+            ABSL_LOG(INFO) << "Nose coordinate: (" << nose.x() << ", "
+                           << nose.y() << "), score: " << nose.visibility();
+          }
+        } else if (packet.ValidateAsType<std::vector<mediapipe::NormalizedLandmarkList>>().ok()) {
+          const auto& landmarks_vec =
+              packet.Get<std::vector<mediapipe::NormalizedLandmarkList>>();
+          if (!landmarks_vec.empty() && landmarks_vec[0].landmark_size() > 0) {
+            const auto& nose = landmarks_vec[0].landmark(0);
+            ABSL_LOG(INFO) << "Nose coordinate (norm vec): (" << nose.x() << ", "
+                           << nose.y() << "), score: " << nose.visibility();
+          }
+        } else {
+          const auto& landmarks =
+              packet.Get<mediapipe::NormalizedLandmarkList>();
+          if (landmarks.landmark_size() > 0) {
+            const auto& nose = landmarks.landmark(0);
+            ABSL_LOG(INFO) << "Nose coordinate (norm): (" << nose.x() << ", "
+                           << nose.y() << "), score: " << nose.visibility();
+          }
+        }
+        return absl::OkStatus();
+      }));
   ABSL_RETURN_IF_ERROR(graph.StartRun({}));
 
   ABSL_LOG(INFO) << "Start grabbing and processing frames.";
@@ -140,19 +187,13 @@ absl::Status RunMPPGraph() {
     if (!poller.Next(&packet)) break;
     auto& output_frame = packet.Get<mediapipe::ImageFrame>();
 
-    // Get the landmarks packet.
-    mediapipe::Packet landmarks_packet;
-    if (landmarks_poller.Next(&landmarks_packet) && !landmarks_packet.IsEmpty()) {
-      const auto& landmarks_vec = landmarks_packet.Get<std::vector<mediapipe::LandmarkList>>();
-      if (!landmarks_vec.empty() && landmarks_vec[0].landmark_size() > 0) {
-        const auto& nose = landmarks_vec[0].landmark(0);
-        ABSL_LOG(INFO) << "Nose coordinate: (" << nose.x() << ", " << nose.y() << "), score: " << nose.visibility();
-      }
-    }
+
 
     // Convert back to opencv for display or saving.
     cv::Mat output_frame_mat = mediapipe::formats::MatView(&output_frame);
     cv::cvtColor(output_frame_mat, output_frame_mat, cv::COLOR_RGB2BGR);
+    
+
     if (save_video) {
       if (!writer.isOpened()) {
         ABSL_LOG(INFO) << "Prepare video writer.";
