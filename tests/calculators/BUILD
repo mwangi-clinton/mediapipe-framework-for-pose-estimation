@@ -76,8 +76,8 @@ cc_test(
     srcs = ["keypoint_decoding_calculator_test.cc"],
     linkstatic = 1,
     deps = [
-        "//custom/calculators/postprocessing:keypoint_decoding_calculator",
-        "//custom/calculators/postprocessing:keypoint_utils",
+        "//custom/calculators/pose:keypoint_decoding_calculator",
+        "//custom/calculators/pose:keypoint_utils",
         "//mediapipe/framework:calculator_runner",
         "//mediapipe/framework/formats:landmark_cc_proto",
         "//mediapipe/framework/formats:tensor",
@@ -91,7 +91,7 @@ cc_test(
     srcs = ["udp_preprocessing_calculator_test.cc"],
     linkstatic = 1,
     deps = [
-        "//custom/calculators/preprocessing:udp_preprocessing_calculator",
+        "//custom/calculators/pose:udp_preprocessing_calculator",
         "//mediapipe/framework:calculator_runner",
         "//mediapipe/framework/formats:image_frame",
         "//mediapipe/framework/formats:rect_cc_proto",
@@ -106,7 +106,7 @@ cc_test(
     srcs = ["full_image_rect_calculator_test.cc"],
     linkstatic = 1,
     deps = [
-        "//custom/calculators/preprocessing:full_image_rect_calculator",
+        "//custom/calculators/pose:full_image_rect_calculator",
         "//mediapipe/framework:calculator_runner",
         "//mediapipe/framework/formats:image_frame",
         "//mediapipe/framework/formats:rect_cc_proto",
@@ -120,7 +120,7 @@ cc_test(
     srcs = ["pose_renderer_calculator_test.cc"],
     linkstatic = 1,
     deps = [
-        "//custom/calculators/postprocessing:pose_renderer_calculator",
+        "//custom/calculators/pose:pose_renderer_calculator",
         "//mediapipe/framework:calculator_runner",
         "//mediapipe/framework/formats:image_frame",
         "//mediapipe/framework/formats:image_frame_opencv",
@@ -128,6 +128,33 @@ cc_test(
         "//mediapipe/framework/port:gtest_main",
         "//mediapipe/framework/port:opencv_core",
         "//mediapipe/framework/port:opencv_imgproc",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "tensors_to_simcc_landmarks_calculator_test",
+    srcs = ["tensors_to_simcc_landmarks_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/pose_inference:tensors_to_simcc_landmarks_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "landmarks_hold_calculator_test",
+    srcs = ["landmarks_hold_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:landmark_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
         "//mediapipe/framework/port:status_matchers",
     ],
 )

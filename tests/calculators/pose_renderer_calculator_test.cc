@@ -105,5 +105,42 @@ TEST(PoseRendererCalculatorTest, HandlesEmptyLandmarksGracefully) {
   EXPECT_EQ(out_frame.Height(), height);
 }
 
+TEST(PoseRendererCalculatorTest, RendersSingleNormalizedLandmarkList) {
+  mediapipe::CalculatorRunner runner(R"(
+    calculator: "PoseRendererCalculator"
+    input_stream: "IMAGE:image"
+    input_stream: "NORM_LANDMARK_LIST:pose_landmarks"
+    output_stream: "IMAGE:output_image"
+  )");
+
+  const int width = 320;
+  const int height = 240;
+  auto image_frame = std::make_unique<mediapipe::ImageFrame>(
+      mediapipe::ImageFormat::SRGB, width, height);
+  uint8_t* pixel_data = image_frame->MutablePixelData();
+  std::fill(pixel_data, pixel_data + width * height * 3, 0);
+
+  auto landmarks = std::make_unique<mediapipe::NormalizedLandmarkList>();
+  for (int i = 0; i < 17; ++i) {
+    auto* lm = landmarks->add_landmark();
+    lm->set_x(0.1f + 0.04f * i);
+    lm->set_y(0.1f + 0.04f * i);
+    lm->set_visibility(0.9f);
+  }
+
+  runner.MutableInputs()->Tag("IMAGE").packets.push_back(
+      mediapipe::Adopt(image_frame.release()).At(mediapipe::Timestamp(1)));
+  runner.MutableInputs()->Tag("NORM_LANDMARK_LIST").packets.push_back(
+      mediapipe::Adopt(landmarks.release()).At(mediapipe::Timestamp(1)));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& outputs2 = runner.Outputs().Tag("IMAGE").packets;
+  ASSERT_EQ(outputs2.size(), 1u);
+  cv::Mat out_mat =
+      mediapipe::formats::MatView(&outputs2[0].Get<mediapipe::ImageFrame>());
+  EXPECT_GT(cv::countNonZero(out_mat.reshape(1)), 0);
+}
+
 }  // namespace
 }  // namespace dsail

@@ -38,9 +38,13 @@ TEST(GolfPoseDetectorPostprocessingCalculatorTest, NMSAndUnpadding) {
     output_stream: "NORM_RECTS:crop_rects"
   )");
 
-  const int num_anchors = 8400;
+  // RTMDet output format: cls_scores [1, N, C] + bbox_preds [1, N, 4] with
+  // raw ltrb distances in stride units, decoded in C++ against 2100 grid
+  // priors (320x320 input, strides 8/16/32 -> 1600/400/100 priors).
+  // Prior layout: index = grid_offset + row * grid + col, with cell center
+  // ((col + 0.5) * stride, (row + 0.5) * stride).
+  const int num_anchors = 2100;
 
-  // Create mock boxes [1, 8400, 4] and scores [1, 8400, 1]
   auto tensors = std::make_unique<std::vector<mediapipe::Tensor>>();
   tensors->emplace_back(mediapipe::Tensor::ElementType::kFloat32,
                         mediapipe::Tensor::Shape({1, num_anchors, 4}));
@@ -56,45 +60,54 @@ TEST(GolfPoseDetectorPostprocessingCalculatorTest, NMSAndUnpadding) {
     std::fill(boxes_ptr, boxes_ptr + num_anchors * 4, 0.0f);
     std::fill(scores_ptr, scores_ptr + num_anchors, 0.0f);
 
-    // Set candidate 0: High confidence box at [0.1, 0.2, 0.5, 0.6] in 640x640 net coords
-    boxes_ptr[0] = 0.1f;
-    boxes_ptr[1] = 0.2f;
-    boxes_ptr[2] = 0.5f;
-    boxes_ptr[3] = 0.6f;
-    scores_ptr[0] = 0.95f;
+    // Letterbox space is 320x320; pad_info below maps it to a 1280x720
+    // original (scale 0.25, pad_y 70).
 
-    // Set candidate 1: Near duplicate of box 0 with high IoU (should be suppressed by NMS)
-    boxes_ptr[4] = 0.11f;
-    boxes_ptr[5] = 0.21f;
-    boxes_ptr[6] = 0.49f;
-    boxes_ptr[7] = 0.59f;
-    scores_ptr[1] = 0.85f;
+    // Candidate 0: stride-8 prior idx 732 = row 18, col 12 -> center
+    // (100, 148). ltrb [8.5, 5.25, 7.5, 3.75] * 8 decodes to letterbox box
+    // [32, 106, 160, 178] -> relative [0.1, 0.2, 0.5, 0.6] on the original.
+    boxes_ptr[732 * 4 + 0] = 8.5f;
+    boxes_ptr[732 * 4 + 1] = 5.25f;
+    boxes_ptr[732 * 4 + 2] = 7.5f;
+    boxes_ptr[732 * 4 + 3] = 3.75f;
+    scores_ptr[732] = 0.95f;
 
-    // Set candidate 2: Distinct box at [0.6, 0.6, 0.9, 0.9]
-    boxes_ptr[8] = 0.6f;
-    boxes_ptr[9] = 0.6f;
-    boxes_ptr[10] = 0.9f;
-    boxes_ptr[11] = 0.9f;
-    scores_ptr[2] = 0.80f;
+    // Candidate 1: near duplicate of box 0 at the neighbouring prior
+    // (108, 148) -> letterbox [43.2, 107.8, 164.8, 176.2], IoU > 0.65 with
+    // box 0, so NMS must suppress it.
+    boxes_ptr[733 * 4 + 0] = 8.1f;
+    boxes_ptr[733 * 4 + 1] = 5.025f;
+    boxes_ptr[733 * 4 + 2] = 7.1f;
+    boxes_ptr[733 * 4 + 3] = 3.525f;
+    scores_ptr[733] = 0.85f;
 
-    // Set candidate 3: Low confidence box below 0.001 threshold (should be ignored)
-    boxes_ptr[12] = 0.3f;
-    boxes_ptr[13] = 0.3f;
-    boxes_ptr[14] = 0.4f;
-    boxes_ptr[15] = 0.4f;
-    scores_ptr[3] = 0.0005f;
+    // Candidate 2: stride-16 prior idx 1600 + 13*20 + 15 = 1875 -> center
+    // (248, 216). ltrb [3.5, 2.375, 2.5, 1.0] * 16 decodes to letterbox box
+    // [192, 178, 288, 232] -> relative [0.6, 0.6, 0.9, 0.9]. Distinct box.
+    boxes_ptr[1875 * 4 + 0] = 3.5f;
+    boxes_ptr[1875 * 4 + 1] = 2.375f;
+    boxes_ptr[1875 * 4 + 2] = 2.5f;
+    boxes_ptr[1875 * 4 + 3] = 1.0f;
+    scores_ptr[1875] = 0.80f;
+
+    // Candidate 3: below the 0.3 score threshold (must be ignored).
+    boxes_ptr[734 * 4 + 0] = 1.0f;
+    boxes_ptr[734 * 4 + 1] = 1.0f;
+    boxes_ptr[734 * 4 + 2] = 1.0f;
+    boxes_ptr[734 * 4 + 3] = 1.0f;
+    scores_ptr[734] = 0.0005f;
   }
 
-  // Padding info: 640x640 input from 1280x720 original
-  // scale = 0.5, pad_x = 0, pad_y = 140
+  // Padding info: 320x320 letterbox from 1280x720 original
+  // scale = 0.25, pad_x = 0, pad_y = 70
   LetterboxPaddingInfo pad_info;
   pad_info.orig_width = 1280;
   pad_info.orig_height = 720;
-  pad_info.target_width = 640;
-  pad_info.target_height = 640;
-  pad_info.scale = 0.5f;
+  pad_info.target_width = 320;
+  pad_info.target_height = 320;
+  pad_info.scale = 0.25f;
   pad_info.pad_x = 0.0f;
-  pad_info.pad_y = 140.0f;
+  pad_info.pad_y = 70.0f;
 
   runner.MutableInputs()->Tag("TENSORS").packets.push_back(
       mediapipe::Adopt(tensors.release()).At(mediapipe::Timestamp(1)));
@@ -115,7 +128,7 @@ TEST(GolfPoseDetectorPostprocessingCalculatorTest, NMSAndUnpadding) {
   EXPECT_NEAR(detections[0].score(0), 0.95f, 1e-4f);
 
   // Check unpadded coordinates for box 0:
-  // net_xmin = 0.1 * 640 = 64.  unpad_xmin = (64 - 0) / 0.5 = 128. norm_xmin = 128 / 1280 = 0.1
+  // letterbox xmin = 32.  unpad_xmin = (32 - 0) / 0.25 = 128. norm_xmin = 128 / 1280 = 0.1
   const auto& bb0 = detections[0].location_data().relative_bounding_box();
   EXPECT_NEAR(bb0.xmin(), 0.1f, 1e-3f);
 
