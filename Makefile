@@ -45,7 +45,6 @@ help:
 	@echo "  make app                    Build native C++ human pose estimation desktop app"
 	@echo "  make app-golfpose-detect    Build native C++ GolfPose detection desktop app"
 	@echo "  make app-golfpose-bu        Build native C++ GolfPose bottom-up (DEKR) desktop app"
-	@echo "  make build-wasm             Compile C++ keypoint decoder to WebAssembly"
 	@echo ""
 	@echo "3. Run / Demo Targets:"
 	@echo "  make run-webcam             Run pose estimation demo on webcam"
@@ -55,8 +54,8 @@ help:
 	@echo "  make run-golfpose-detect-video   Run GolfPose detection demo on video"
 	@echo "  make run-golfpose-bu-webcam  Run GolfPose bottom-up demo on webcam (CAMERA_ID)"
 	@echo "  make run-golfpose-bu-video   Run GolfPose bottom-up demo on video (VIDEO)"
-	@echo "  make run-web                Serve WebAssembly browser demo locally"
-	@echo "  make run-web-lan            Serve WebAssembly browser demo on LAN"
+	@echo "  make run-rtmcc-web          Serve RTMPose Web App locally"
+	@echo "  make run-rtmcc-web-lan      Serve RTMPose Web App on LAN"
 	@echo "  make clean                  Clean Bazel build artifacts"
 	@echo ""
 	@echo "4. Test Targets:"
@@ -419,10 +418,7 @@ app-golfpose-bu:
 	@echo "Building desktop GolfPose bottom-up (DEKR) pose app..."
 	cd mediapipe && $(BAZEL_CMD) build $(BAZEL_FLAGS) //applications/desktop/golfpose_bu:golfpose_bu_app
 
-# Compile keypoint decoder C++ → WebAssembly via Emscripten
-build-wasm:
-	@echo "Compiling keypoint_decoder.cpp → WebAssembly with Emscripten..."
-	bash scripts/build_web_wasm.sh
+# (WASM target removed)
 
 CAMERA_ID ?= 0
 SCORE_THR ?= 0.3
@@ -477,17 +473,19 @@ run-golfpose-bu-video: app-golfpose-bu
 		--calculator_graph_config_file=custom/graphs/golfpose/golf_pose_2d_bu.pbtxt \
 		--input_video_path=$(VIDEO)
 
-# Serve browser demo on localhost
-run-web:
-	@echo "Starting web server at http://localhost:$(WEB_PORT)/applications/web/index.html"
-	@echo "Open that URL in Chrome or Firefox and allow camera access."
-	python3 applications/web/server.py $(WEB_PORT)
 
-# Serve browser demo on all interfaces (LAN access)
-run-web-lan:
+
+# Serve RTMPose human pose browser demo on localhost
+run-rtmcc-web:
+	@echo "Starting web server at http://localhost:$(WEB_PORT)/applications/web/human_pose/rtmcc/index.html"
+	@echo "Open that URL in Chrome or Firefox and allow camera access."
+	python3 applications/web/human_pose/rtmcc/server.py $(WEB_PORT)
+
+# Serve RTMPose human pose browser demo on all interfaces (LAN access)
+run-rtmcc-web-lan:
 	@echo "Starting web server on all interfaces at port $(WEB_PORT)"
 	@echo "Access from other devices via your machine's local IP."
-	python3 applications/web/server.py $(WEB_PORT) 0.0.0.0
+	python3 applications/web/human_pose/rtmcc/server.py $(WEB_PORT) 0.0.0.0
 
 clean:
 	cd mediapipe && $(BAZEL_CMD) clean
