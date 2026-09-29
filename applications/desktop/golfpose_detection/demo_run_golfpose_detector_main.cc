@@ -242,7 +242,8 @@ absl::Status RunDetectionGraph() {
   cv::VideoWriter writer;
   const bool save_video = !absl::GetFlag(FLAGS_output_video_path).empty();
   if (!save_video) {
-    cv::namedWindow(kWindowName, cv::WINDOW_AUTOSIZE);
+    cv::namedWindow(kWindowName, cv::WINDOW_NORMAL);
+    cv::setWindowProperty(kWindowName, cv::WND_PROP_FULLSCREEN, cv::WINDOW_FULLSCREEN);
   }
 
   // Start the MediaPipe graph
@@ -400,10 +401,12 @@ absl::Status RunDetectionGraph() {
     }
 
     if (!raw.empty()) {
-      // 2. Push a copy to the inference thread (it will process it when free)
+      // 2. Push the latest camera frame to the inference thread.
+      //    Use swap instead of copyTo — raw is not used after this point
+      //    in this iteration, and swap is O(1) vs copyTo's O(N) memcpy.
       {
         std::lock_guard<std::mutex> lk(cam2infer_mu);
-        raw.copyTo(cam2infer_frame);
+        cv::swap(raw, cam2infer_frame);  // O(1), no memcpy
         cam2infer_ready = true;
       }
     }
