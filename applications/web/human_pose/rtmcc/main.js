@@ -265,35 +265,48 @@ async function main() {
     const RADIUS = 5;
 
     for (let k = 0; k < NUM_KEYPOINTS; k++) {
+      const k_w = k * W_BINS;
+      const k_h = k * H_BINS;
+
       let maxXV = -10000, maxXI = 0;
       for (let i = 0; i < W_BINS; i++) {
-        const v = pred_x[k * W_BINS + i];
+        const v = pred_x[k_w + i];
         if (v > maxXV) { maxXV = v; maxXI = i; }
       }
       let maxYV = -10000, maxYI = 0;
       for (let i = 0; i < H_BINS; i++) {
-        const v = pred_y[k * H_BINS + i];
+        const v = pred_y[k_h + i];
         if (v > maxYV) { maxYV = v; maxYI = i; }
       }
 
-      let massX = 0, sumX = 0;
-      for(let i=0; i<W_BINS; i++) {
-        const e = Math.exp(pred_x[k*W_BINS+i]);
+      let massX = 0, sumX = 0, comX = 0;
+      for(let i = 0; i < W_BINS; i++) {
+        const e = Math.exp(pred_x[k_w + i] - maxXV); // Shift for numerical stability
         sumX += e;
-        if (Math.abs(i - maxXI) <= RADIUS) massX += e;
+        if (Math.abs(i - maxXI) <= RADIUS) {
+            massX += e;
+            comX += i * e;
+        }
       }
-      let massY = 0, sumY = 0;
-      for(let i=0; i<H_BINS; i++) {
-        const e = Math.exp(pred_y[k*H_BINS+i]);
+      let massY = 0, sumY = 0, comY = 0;
+      for(let i = 0; i < H_BINS; i++) {
+        const e = Math.exp(pred_y[k_h + i] - maxYV);
         sumY += e;
-        if (Math.abs(i - maxYI) <= RADIUS) massY += e;
+        if (Math.abs(i - maxYI) <= RADIUS) {
+            massY += e;
+            comY += i * e;
+        }
       }
 
       const conf = Math.min(massX / sumX, massY / sumY);
       
+      // Use Center of Mass for smooth sub-pixel precision instead of pure ArgMax!
+      const finalX = massX > 0 ? (comX / massX) : maxXI;
+      const finalY = massY > 0 ? (comY / massY) : maxYI;
+      
       // Reverse the center crop math to map keypoints back to the original 640x480 canvas
-      rawKps[k * 3] = ((maxXI / SPLIT_RATIO) / MODEL_W) * cropW + cropX;
-      rawKps[k * 3 + 1] = ((maxYI / SPLIT_RATIO) / MODEL_H) * FRAME_H;
+      rawKps[k * 3]     = ((finalX / SPLIT_RATIO) / MODEL_W) * cropW + cropX;
+      rawKps[k * 3 + 1] = ((finalY / SPLIT_RATIO) / MODEL_H) * FRAME_H;
       rawKps[k * 3 + 2] = conf;
     }
 
