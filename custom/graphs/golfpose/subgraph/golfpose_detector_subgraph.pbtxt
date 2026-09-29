@@ -7,10 +7,21 @@ input_stream: "IMAGE:image"
 output_stream: "DETECTIONS:detections"
 output_stream: "NORM_RECTS:crop_rects"
 
-# Preprocesses the image frame to 640x640 letterbox tensor and outputs pad info.
+node {
+  calculator: "ConstantSidePacketCalculator"
+  output_side_packet: "PACKET:target_size"
+  node_options: {
+    [type.googleapis.com/mediapipe.ConstantSidePacketCalculatorOptions]: {
+      packet { int_value: 320 }
+    }
+  }
+}
+
+# Preprocesses the image frame to 320x320 letterbox tensor and outputs pad info.
 node {
   calculator: "GolfPoseDetectorPreprocessingCalculator"
   input_stream: "IMAGE:image"
+  input_side_packet: "TARGET_SIZE:target_size"
   output_stream: "TENSORS:input_tensors"
   output_stream: "PAD_INFO:pad_info"
 }
@@ -22,10 +33,24 @@ node {
   output_stream: "TENSORS:detection_tensors"
   node_options: {
     [type.googleapis.com/mediapipe.InferenceCalculatorOptions] {
-      model_path: "../models/weights/golfpose_detector_1cls_yolox_s.tflite"
+      model_path: "../models/weights/golfpose_detector_rtmdet_s.tflite"
+      # cpu_num_thread: number of TFLite interpreter host threads.
+      # Keep at 1; the parallelism happens inside XNNPack workers below.
+      cpu_num_thread: 1
       delegate {
+        # num_threads: 4 is the sweet spot on an 8-core/16-thread CPU.
+        # Benchmark: threads=4 → 75 FPS, threads=8 → 78 FPS (negligible gain)
+        # but 8 threads starves MediaPipe's pre/post calculators, killing
+        # end-to-end throughput. 4 threads keeps 4 cores free for the rest
+        # of the graph.
         xnnpack {
-          num_threads: 8
+          num_threads: 4
+          # NOTE: enable_zero_copy_tensor_io is intentionally disabled.
+          # It requires MediaPipe tensors to be aligned to
+          # tflite::kDefaultTensorAlignment bytes. The preprocessing calculator
+          # allocates standard Tensor objects without that alignment guarantee,
+          # causing a hard crash at runtime. The ~2ms saving is not worth
+          # the complexity of adding aligned allocators.
         }
       }
     }
