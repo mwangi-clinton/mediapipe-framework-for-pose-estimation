@@ -60,9 +60,9 @@ bazel-bin/applications/pose_estimation/pose_estimation_main \
 
 | Calculator | Location | Purpose |
 |-----------|----------|---------|
-| `PreprocessingCalculator` | `custom/calculators/preprocessing/` | Resize & normalise input frames |
+| `PreprocessingCalculator` | `custom/calculators/pose/` | Resize & normalise input frames |
 | `PoseInferenceCalculator` | `custom/calculators/pose_inference/` | Run pose model via TFLite |
-| `PostprocessingCalculator` | `custom/calculators/postprocessing/` | Decode landmarks & render output |
+| `PostprocessingCalculator` | `custom/calculators/pose/` | Decode landmarks & render output |
 
 ---
 
