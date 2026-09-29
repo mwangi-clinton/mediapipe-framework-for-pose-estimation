@@ -24,8 +24,8 @@ BIND_ADDR = sys.argv[2]       if len(sys.argv) > 2 else '127.0.0.1'
 
 
 SCRIPT_DIR  = os.path.dirname(os.path.abspath(__file__)) 
-APP_DIR     = os.path.dirname(SCRIPT_DIR)                
-SERVE_DIR   = os.path.dirname(APP_DIR)                   
+# Serve from the project root so /models is accessible
+SERVE_DIR   = os.path.abspath(os.path.join(SCRIPT_DIR, '../../../../'))
 
 class WasmHandler(http.server.SimpleHTTPRequestHandler):
     """SimpleHTTPRequestHandler with WASM MIME type and COOP/COEP headers."""
@@ -47,13 +47,16 @@ class WasmHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/':
             self.send_response(302)
-            self.send_header('Location', '/applications/web/index.html')
+            self.send_header('Location', '/applications/web/human_pose/rtmcc/index.html')
             self.end_headers()
             return
         super().do_GET()
 
     def end_headers(self):
         self.send_header('Cache-Control', 'no-cache')
+        # Enable SharedArrayBuffer for WASM SIMD/Multi-threading
+        self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+        self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         super().end_headers()
 
     def log_message(self, fmt, *args):
@@ -68,7 +71,7 @@ if __name__ == '__main__':
     os.chdir(SERVE_DIR)
 
     print(f'  Serving:  {SERVE_DIR}')
-    print(f'  App URL:  http://{BIND_ADDR}:{PORT}/applications/web/index.html')
+    print(f'  App URL:  http://{BIND_ADDR}:{PORT}/applications/web/human_pose/rtmcc/index.html')
     print('  Open the App URL in Chrome or Firefox.')
     print()
 

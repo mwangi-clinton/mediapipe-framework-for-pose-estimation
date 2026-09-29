@@ -13,7 +13,7 @@ const CENTER_Y = FRAME_H / 2;
 const SCALE_X  = FRAME_W / 200;
 const SCALE_Y  = FRAME_H / 200;
 
-const VISIBILITY_THRESHOLD = 0.65;
+const VISIBILITY_THRESHOLD = 0.3;
 
 const POSE_CONNECTIONS = [
   [0, 1], [0, 2], [1, 3], [2, 4],         
@@ -134,41 +134,34 @@ function drawSkeleton(ctx, kps) {
 }
 
 async function main() {
-  // ── Step 1: Load the Emscripten keypoint decoder WASM ───────────────────
-  setStatus('Step 1/3 — loading DARK-UDP decoder (WASM)…');
-  let decoder, hmPtr, paramsPtr;
-  try {
-    decoder   = await createKeypointDecoder();
-    hmPtr     = decoder._createHeatmapBuffer(1 * HM_H * HM_W * NUM_KEYPOINTS);
-    paramsPtr = decoder._createParamsBuffer(4);
-    // Write static params: [cx, cy, sx, sy] — full-image rect
-    decoder.HEAPF32.set([CENTER_X, CENTER_Y, SCALE_X, SCALE_Y], paramsPtr >> 2);
-  } catch (err) {
-    setStatus(`WASM load failed: ${err.message}`, 'error');
-    throw err;
-  }
-
-  // ── Step 2: Load the TFLite model via tfjs-tflite ───────────────────────
+  // ── Step 1: Load the TFLite model via tfjs-tflite ───────────────────────
+  // tfjs-tflite is itself a WASM module compiled by Google. It loads the
+  // .tflite file from the server and runs inference inside its WASM runtime.
   // tfjs-tflite is itself a WASM module compiled by Google. It loads the
   // .tflite file (efficientnet_b0.tflite) from the server and runs inference
   // inside its WASM runtime (with XNNPACK for acceleration).
-  setStatus('Step 2/3 — loading TFLite model (WASM inference engine)…');
+  setStatus('Step 1/2 — loading TFLite model (WASM inference engine)…');
   let model;
   try {
     // Point to the tfjs-tflite WASM files (served from CDN, must match script version)
     tflite.setWasmPath(
         'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.9/dist/');
-    // The model path is relative to the web server root.
-    // The server (web/server.py) is configured to serve from the project root,
-    // so /models/weights/ maps to <project>/models/weights/.
-    model = await tflite.loadTFLiteModel('/models/weights/efficientnet_b0.tflite');
+    // Fetch manually to verify the download size
+    setStatus('Step 1/2 — downloading model (118 MB)…');
+    const response = await fetch('/models/tflite/efficientnet_rtmcc_fp16.tflite');
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    const buffer = await response.arrayBuffer();
+    console.log(`Downloaded model, size: ${buffer.byteLength} bytes`);
+    
+    setStatus('Step 1/2 — initializing TFLite WASM engine…');
+    model = await tflite.loadTFLiteModel(buffer);
   } catch (err) {
     setStatus(`Model load failed: ${err.message}`, 'error');
     throw err;
   }
 
   // ── Step 3: Start the webcam ─────────────────────────────────────────────
-  setStatus('Step 3/3 — starting webcam…');
+  setStatus('Step 2/2 — starting webcam…');
   const video = document.getElementById('webcam');
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -183,7 +176,7 @@ async function main() {
   }
 
   hideLoading();
-  setStatus('Running — WASM pipeline active', 'running');
+  setStatus('Running — SimCC pipeline active', 'running');
 
   let fps        = 0;
   let lastTime   = performance.now();
@@ -209,23 +202,53 @@ async function main() {
     mirrorCtx.restore();
 
     // 2. Resize to model input (192×256) using bilinear (browser default)
-    modelCtx.drawImage(mirrorCanvas, 0, 0, MODEL_W, MODEL_H);
+    // The webcam is 640x480 (4:3). The model expects 192x256 (3:4).
+    // To prevent severe distortion (which breaks the model), we take a 3:4 center crop.
+    // A 3:4 crop of a 480 height image is 360 width.
+    const cropW = FRAME_H * (MODEL_W / MODEL_H); // 480 * (192/256) = 360
+    const cropX = (FRAME_W - cropW) / 2;         // (640 - 360) / 2 = 140
+    
+    modelCtx.drawImage(mirrorCanvas, cropX, 0, cropW, FRAME_H, 0, 0, MODEL_W, MODEL_H);
     const rgba = modelCtx.getImageData(0, 0, MODEL_W, MODEL_H).data;
 
-    // 3. Normalize to [0, 1] — uint8 → float32, drop alpha channel
+    // 3. Normalize to [-2.0, 2.5] for RTMPose
     for (let i = 0, j = 0; i < inputData.length; i += 3, j += 4) {
-      inputData[i]     = rgba[j]     / 255;
-      inputData[i + 1] = rgba[j + 1] / 255;
-      inputData[i + 2] = rgba[j + 2] / 255;
+      inputData[i]     = (rgba[j]     / 255) * 4.5 - 2.0;
+      inputData[i + 1] = (rgba[j + 1] / 255) * 4.5 - 2.0;
+      inputData[i + 2] = (rgba[j + 2] / 255) * 4.5 - 2.0;
     }
 
     // Inference
     const t0     = performance.now();
     const input  = tf.tensor4d(inputData, [1, MODEL_H, MODEL_W, 3]);
-    const heatmaps = model.predict(input);
-    const hmData   = heatmaps.dataSync();  
+    const outTensors = model.predict(input);
+    // RTMPose returns two tensors: pred_x and pred_y
+    let tensors = [];
+    if (outTensors instanceof tf.Tensor) {
+      tensors = [outTensors];
+    } else if (Array.isArray(outTensors)) {
+      tensors = outTensors;
+    } else {
+      tensors = Object.values(outTensors);
+    }
+
+    if (tensors.length < 2) {
+      throw new Error(`Expected 2 output tensors from SimCC, got ${tensors.length}`);
+    }
+
+    const tData1 = tensors[0].dataSync();
+    const tData2 = tensors[1].dataSync();
+    
+    // Determine which is pred_x (size 17*384) and which is pred_y (size 17*512)
+    let pred_x, pred_y;
+    if (tData1.length === 17 * 384) {
+      pred_x = tData1; pred_y = tData2;
+    } else {
+      pred_x = tData2; pred_y = tData1;
+    }
+    
     input.dispose();
-    heatmaps.dispose();
+    tensors.forEach(t => t.dispose());
     const t1 = performance.now();
 
     // Smooth infer latency
@@ -234,13 +257,45 @@ async function main() {
       cardInfer.innerHTML = `${inferMs.toFixed(0)}<small>ms</small>`;
     }
 
-    // Decode keypoints
-    decoder.HEAPF32.set(hmData, hmPtr >> 2);
-    const outPtr = decoder._decodeKeypoints(1, NUM_KEYPOINTS, HM_H, HM_W);
-    const rawKps = decoder.HEAPF32.subarray(
-        outPtr >> 2,
-        (outPtr >> 2) + NUM_KEYPOINTS * 3
-    );
+    // Decode SimCC keypoints natively in JS
+    const rawKps = new Float32Array(NUM_KEYPOINTS * 3);
+    const SPLIT_RATIO = 2.0;
+    const W_BINS = 384;
+    const H_BINS = 512;
+    const RADIUS = 5;
+
+    for (let k = 0; k < NUM_KEYPOINTS; k++) {
+      let maxXV = -10000, maxXI = 0;
+      for (let i = 0; i < W_BINS; i++) {
+        const v = pred_x[k * W_BINS + i];
+        if (v > maxXV) { maxXV = v; maxXI = i; }
+      }
+      let maxYV = -10000, maxYI = 0;
+      for (let i = 0; i < H_BINS; i++) {
+        const v = pred_y[k * H_BINS + i];
+        if (v > maxYV) { maxYV = v; maxYI = i; }
+      }
+
+      let massX = 0, sumX = 0;
+      for(let i=0; i<W_BINS; i++) {
+        const e = Math.exp(pred_x[k*W_BINS+i]);
+        sumX += e;
+        if (Math.abs(i - maxXI) <= RADIUS) massX += e;
+      }
+      let massY = 0, sumY = 0;
+      for(let i=0; i<H_BINS; i++) {
+        const e = Math.exp(pred_y[k*H_BINS+i]);
+        sumY += e;
+        if (Math.abs(i - maxYI) <= RADIUS) massY += e;
+      }
+
+      const conf = Math.min(massX / sumX, massY / sumY);
+      
+      // Reverse the center crop math to map keypoints back to the original 640x480 canvas
+      rawKps[k * 3] = ((maxXI / SPLIT_RATIO) / MODEL_W) * cropW + cropX;
+      rawKps[k * 3 + 1] = ((maxYI / SPLIT_RATIO) / MODEL_H) * FRAME_H;
+      rawKps[k * 3 + 2] = conf;
+    }
 
     // Smooth keypoints 
     const kps = smoothKeypoints(rawKps);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Pose Estimation Demo</title>
-  <meta name="description" content="Real-time human pose estimation running entirely in the browser using WebAssembly (Emscripten) and TFLite WASM. Powered by DeKUT-DSAIL.">
+  <meta name="description" content="Real-time human pose estimation using RTMPose and SimCC natively in JavaScript and TFLite WASM.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -238,9 +238,8 @@
     <div class="spinner"></div>
     <div id="loading-msg">Initialising…</div>
     <div id="loading-steps">
-      Step 1 of 3: Loading keypoint decoder (WASM)<br>
-      Step 2 of 3: Loading TFLite model (WASM inference)<br>
-      Step 3 of 3: Starting webcam
+      Step 1 of 2: Loading TFLite model (WASM inference)<br>
+      Step 2 of 2: Starting webcam
     </div>
   </div>
 
@@ -278,12 +277,12 @@
         <div class="card-value">192 × 256<small>px</small></div>
       </div>
       <div class="card">
-        <div class="card-label">Heatmap Output</div>
-        <div class="card-value">48 × 64<small>× 17 kpts</small></div>
+        <div class="card-label">SimCC Output</div>
+        <div class="card-value">17 kpts<small>X/Y BINS</small></div>
       </div>
       <div class="card">
         <div class="card-label">Decoder</div>
-        <div class="card-value">DARK-UDP<small>WASM</small></div>
+        <div class="card-value">SimCC<small>NATIVE JS</small></div>
       </div>
     </div>
 
@@ -295,7 +294,7 @@
       <span class="pipe-arrow">→</span>
       <span class="pipe-node tflite">TFLite<br>WASM</span>
       <span class="pipe-arrow">→</span>
-      <span class="pipe-node wasm">DARK-UDP<br>Decoder (em++)</span>
+      <span class="pipe-node wasm">SimCC Argmax<br>(JS Native)</span>
       <span class="pipe-arrow">→</span>
       <span class="pipe-node">Canvas<br>Overlay</span>
     </div>
@@ -303,8 +302,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.9/dist/tf-tflite.min.js"></script>
-
-  <script src="wasm/keypoint_decoder.js"></script>
 
   <!-- Main application logic -->
   <script src="main.js"></script>
