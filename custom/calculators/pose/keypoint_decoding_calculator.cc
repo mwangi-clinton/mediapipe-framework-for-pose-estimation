@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "custom/calculators/postprocessing/keypoint_decoding_calculator.h"
+#include "custom/calculators/pose/keypoint_decoding_calculator.h"
 
 #include <array>
 #include <memory>
@@ -22,7 +22,7 @@
 #include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
-#include "custom/calculators/postprocessing/keypoint_utils.h"
+#include "custom/calculators/pose/keypoint_utils.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/landmark.pb.h"
 #include "mediapipe/framework/formats/tensor.h"

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "custom/calculators/postprocessing/keypoint_utils.h"
+#include "custom/calculators/pose/keypoint_utils.h"
 
 #include <algorithm>
 #include <array>

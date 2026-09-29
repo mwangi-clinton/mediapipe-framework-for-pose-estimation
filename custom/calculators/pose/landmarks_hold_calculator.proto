@@ -1,0 +1,46 @@
+// Copyright 2026 DeKUT-DSAIL.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto2";
+
+package dsail;
+
+import "mediapipe/framework/calculator_options.proto";
+
+// Options for LandmarksHoldCalculator, which bridges short landmark dropouts
+// by re-emitting the last confident landmark list for a bounded number of
+// frames.
+message LandmarksHoldCalculatorOptions {
+  // Extends CalculatorOptions with the options below. The extension field
+  // number is chosen arbitrarily in a high range to avoid clashing with
+  // first-party MediaPipe extensions.
+  extend mediapipe.CalculatorOptions {
+    optional LandmarksHoldCalculatorOptions ext = 329514784;
+  }
+
+  // Maximum number of consecutive frames the last good landmark list is
+  // re-emitted while the input is missing or unconfident. After this many
+  // misses the calculator emits nothing, letting the tracking loop fall back
+  // to detection. Default: 5.
+  optional int32 max_hold_frames = 1 [default = 5];
+
+  // Average keypoint visibility at or above which a frame (re-)starts
+  // tracking when tracking is not alive. Default: 0.3.
+  optional float enter_threshold = 2 [default = 0.3];
+
+  // Average keypoint visibility below which a frame is treated as a miss
+  // while tracking is alive (hysteresis; must be <= enter_threshold).
+  // Default: 0.15.
+  optional float exit_threshold = 3 [default = 0.15];
+}
