@@ -44,3 +44,7 @@ experiments/wandb/
 
 #Notes
 notes.md
+
+#Temporary files
+tmp_wasm/
+*.zip
