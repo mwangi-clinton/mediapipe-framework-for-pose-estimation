@@ -14,7 +14,11 @@
 
 #include "custom/calculators/pose/landmarks_hold_calculator.h"
 
+#include <algorithm>
+#include <functional>
 #include <memory>
+#include <numeric>
+#include <vector>
 
 #include "absl/log/absl_log.h"
 #include "absl/status/status.h"
@@ -56,14 +60,19 @@ absl::Status LandmarksHoldCalculator::Open(mediapipe::CalculatorContext* cc) {
   if (options.has_exit_threshold()) {
     exit_threshold_ = options.exit_threshold();
   }
+  if (options.has_top_k_keypoints()) {
+    top_k_keypoints_ = options.top_k_keypoints();
+  }
   RET_CHECK_GT(max_hold_frames_, 0);
+  RET_CHECK_GE(top_k_keypoints_, 0);
   RET_CHECK_LE(exit_threshold_, enter_threshold_)
       << "exit_threshold must not exceed enter_threshold.";
 
   ABSL_LOG(INFO) << "LandmarksHoldCalculator::Open — "
                  << "max_hold_frames=" << max_hold_frames_
                  << " enter_threshold=" << enter_threshold_
-                 << " exit_threshold=" << exit_threshold_;
+                 << " exit_threshold=" << exit_threshold_
+                 << " top_k_keypoints=" << top_k_keypoints_;
   return absl::OkStatus();
 }
 
@@ -73,13 +82,28 @@ absl::Status LandmarksHoldCalculator::Process(mediapipe::CalculatorContext* cc) 
   const auto& in = cc->Inputs().Tag(kNormLandmarksTag);
   if (!in.IsEmpty()) {
     const auto& landmarks = in.Get<mediapipe::NormalizedLandmarkList>();
-    float score_sum = 0.0f;
-    for (const auto& lm : landmarks.landmark()) {
-      score_sum += lm.visibility();
+    const int n = landmarks.landmark_size();
+    float avg_score = 0.0f;
+    if (n > 0) {
+      if (top_k_keypoints_ > 0 && top_k_keypoints_ < n) {
+        std::vector<float> scores;
+        scores.reserve(n);
+        for (const auto& lm : landmarks.landmark()) {
+          scores.push_back(lm.visibility());
+        }
+        std::nth_element(scores.begin(), scores.begin() + top_k_keypoints_,
+                         scores.end(), std::greater<float>());
+        const float top_sum = std::accumulate(
+            scores.begin(), scores.begin() + top_k_keypoints_, 0.0f);
+        avg_score = top_sum / static_cast<float>(top_k_keypoints_);
+      } else {
+        float score_sum = 0.0f;
+        for (const auto& lm : landmarks.landmark()) {
+          score_sum += lm.visibility();
+        }
+        avg_score = score_sum / static_cast<float>(n);
+      }
     }
-    const float avg_score =
-        landmarks.landmark_size() > 0 ? score_sum / landmarks.landmark_size()
-                                      : 0.0f;
 
     if (tracking_alive_ ? avg_score >= exit_threshold_
                         : avg_score >= enter_threshold_) {

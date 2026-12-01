@@ -3,6 +3,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load(
     "//mediapipe/framework/tool:mediapipe_graph.bzl",
+    "mediapipe_binary_graph",
     "mediapipe_simple_subgraph",
 )
 
@@ -65,7 +66,185 @@ cc_library(
         "//mediapipe/calculators/util:visibility_smoothing_calculator",
         "//custom/calculators/pose:landmarks_hold_calculator",
         "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose:periodic_detection_trigger_calculator",
+        "//custom/calculators/pose:rect_smoothing_calculator",
+        "//custom/calculators/pose:roi_reconcile_calculator",
+        "//mediapipe/framework/stream_handler:sync_set_input_stream_handler",
     ],
+)
+
+# ── Human Pose: RTMCC/SimCC Web (WASM) pipeline ──────────────────────────────
+
+mediapipe_simple_subgraph(
+    name = "person_detection_web_cpu_subgraph",
+    graph = "human_pose/top_down/subgraph/person_detection_web_cpu.pbtxt",
+    register_as = "PersonDetectionWebCpu",
+    deps = [
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/tensor:tensors_to_detections_calculator",
+        "//mediapipe/calculators/tflite:ssd_anchors_calculator",
+        "//mediapipe/calculators/util:detection_letterbox_removal_calculator",
+        "//mediapipe/calculators/util:non_max_suppression_calculator",
+    ],
+)
+
+cc_library(
+    name = "pose_estimation_rtmcc_web_graph",
+    deps = [
+        ":person_detection_web_cpu_subgraph",
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose:periodic_detection_trigger_calculator",
+        "//custom/calculators/pose:rect_smoothing_calculator",
+        "//custom/calculators/pose:roi_reconcile_calculator",
+        "//custom/calculators/pose_inference:tensors_to_simcc_landmarks_calculator",
+        "//mediapipe/calculators/core:gate_calculator",
+        "//mediapipe/calculators/core:merge_calculator",
+        "//mediapipe/calculators/core:packet_presence_calculator",
+        "//mediapipe/calculators/core:previous_loopback_calculator",
+        "//mediapipe/calculators/core:split_vector_calculator",
+        "//mediapipe/calculators/image:image_properties_calculator",
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/util:alignment_points_to_rects_calculator",
+        "//mediapipe/calculators/util:landmark_projection_calculator",
+        "//mediapipe/calculators/util:landmarks_smoothing_calculator",
+        "//mediapipe/calculators/util:visibility_smoothing_calculator",
+    ],
+)
+
+# ── Human Pose: RTMCC/SimCC Android (CPU/XNNPACK) pipeline ───────────────────
+
+mediapipe_simple_subgraph(
+    name = "person_detection_android_cpu_subgraph",
+    graph = "human_pose/top_down/subgraph/person_detection_android_cpu.pbtxt",
+    register_as = "PersonDetectionAndroidCpu",
+    deps = [
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/tensor:tensors_to_detections_calculator",
+        "//mediapipe/calculators/tflite:ssd_anchors_calculator",
+        "//mediapipe/calculators/util:detection_letterbox_removal_calculator",
+        "//mediapipe/calculators/util:non_max_suppression_calculator",
+    ],
+)
+
+cc_library(
+    name = "pose_estimation_rtmcc_android_cpu_deps",
+    deps = [
+        ":person_detection_android_cpu_subgraph",
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose:pose_renderer_calculator",
+        "//custom/calculators/pose_inference:tensors_to_simcc_landmarks_calculator",
+        "//mediapipe/calculators/core:flow_limiter_calculator",
+        "//mediapipe/calculators/core:gate_calculator",
+        "//mediapipe/calculators/core:merge_calculator",
+        "//mediapipe/calculators/core:packet_presence_calculator",
+        "//mediapipe/calculators/core:previous_loopback_calculator",
+        "//mediapipe/calculators/core:split_vector_calculator",
+        "//mediapipe/calculators/image:image_properties_calculator",
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/util:alignment_points_to_rects_calculator",
+        "//mediapipe/calculators/util:landmark_projection_calculator",
+        "//mediapipe/calculators/util:landmarks_smoothing_calculator",
+        "//mediapipe/calculators/util:visibility_smoothing_calculator",
+        "//mediapipe/framework/stream_handler:sync_set_input_stream_handler",
+        "//mediapipe/gpu:gpu_buffer_to_image_frame_calculator",
+        "//mediapipe/gpu:image_frame_to_gpu_buffer_calculator",
+    ],
+)
+
+mediapipe_binary_graph(
+    name = "pose_estimation_rtmcc_android_cpu_binary_graph",
+    graph = "human_pose/top_down/pose_estimation_rtmcc_android_cpu.pbtxt",
+    output_name = "pose_estimation_rtmcc_android_cpu.binarypb",
+    deps = [":pose_estimation_rtmcc_android_cpu_deps"],
+)
+
+# ── Human Pose: 2D Heatmap top-down pipeline (Desktop / Web / Android) ───────
+
+cc_library(
+    name = "pose_estimation_heatmap_graph",
+    deps = [
+        ":person_detection_cpu_subgraph",
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose:pose_renderer_calculator",
+        "//custom/calculators/pose_inference:tensors_to_heatmap_landmarks_calculator",
+        "//mediapipe/calculators/core:flow_limiter_calculator",
+        "//mediapipe/calculators/core:gate_calculator",
+        "//mediapipe/calculators/core:merge_calculator",
+        "//mediapipe/calculators/core:packet_presence_calculator",
+        "//mediapipe/calculators/core:previous_loopback_calculator",
+        "//mediapipe/calculators/core:split_vector_calculator",
+        "//mediapipe/calculators/image:image_properties_calculator",
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/util:alignment_points_to_rects_calculator",
+        "//mediapipe/calculators/util:landmark_projection_calculator",
+        "//mediapipe/calculators/util:landmarks_smoothing_calculator",
+        "//mediapipe/calculators/util:visibility_smoothing_calculator",
+        "//mediapipe/framework/stream_handler:sync_set_input_stream_handler",
+    ],
+)
+
+cc_library(
+    name = "pose_estimation_heatmap_web_graph",
+    deps = [
+        ":person_detection_web_cpu_subgraph",
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose_inference:tensors_to_heatmap_landmarks_calculator",
+        "//mediapipe/calculators/core:gate_calculator",
+        "//mediapipe/calculators/core:merge_calculator",
+        "//mediapipe/calculators/core:packet_presence_calculator",
+        "//mediapipe/calculators/core:previous_loopback_calculator",
+        "//mediapipe/calculators/core:split_vector_calculator",
+        "//mediapipe/calculators/image:image_properties_calculator",
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/util:alignment_points_to_rects_calculator",
+        "//mediapipe/calculators/util:landmark_projection_calculator",
+        "//mediapipe/calculators/util:landmarks_smoothing_calculator",
+        "//mediapipe/calculators/util:visibility_smoothing_calculator",
+    ],
+)
+
+cc_library(
+    name = "pose_estimation_heatmap_android_cpu_deps",
+    deps = [
+        ":person_detection_android_cpu_subgraph",
+        "//custom/calculators/pose:landmarks_hold_calculator",
+        "//custom/calculators/pose:mmpose_roi_calculator",
+        "//custom/calculators/pose:pose_renderer_calculator",
+        "//custom/calculators/pose_inference:tensors_to_heatmap_landmarks_calculator",
+        "//mediapipe/calculators/core:flow_limiter_calculator",
+        "//mediapipe/calculators/core:gate_calculator",
+        "//mediapipe/calculators/core:merge_calculator",
+        "//mediapipe/calculators/core:packet_presence_calculator",
+        "//mediapipe/calculators/core:previous_loopback_calculator",
+        "//mediapipe/calculators/core:split_vector_calculator",
+        "//mediapipe/calculators/image:image_properties_calculator",
+        "//mediapipe/calculators/tensor:image_to_tensor_calculator",
+        "//mediapipe/calculators/tensor:inference_calculator",
+        "//mediapipe/calculators/util:alignment_points_to_rects_calculator",
+        "//mediapipe/calculators/util:landmark_projection_calculator",
+        "//mediapipe/calculators/util:landmarks_smoothing_calculator",
+        "//mediapipe/calculators/util:visibility_smoothing_calculator",
+        "//mediapipe/framework/stream_handler:sync_set_input_stream_handler",
+        "//mediapipe/gpu:gpu_buffer_to_image_frame_calculator",
+        "//mediapipe/gpu:image_frame_to_gpu_buffer_calculator",
+    ],
+)
+
+mediapipe_binary_graph(
+    name = "pose_estimation_heatmap_android_cpu_binary_graph",
+    graph = "human_pose/top_down/pose_estimation_heatmap_android_cpu.pbtxt",
+    output_name = "pose_estimation_heatmap_android_cpu.binarypb",
+    deps = [":pose_estimation_heatmap_android_cpu_deps"],
 )
 
 # ── GolfPose Subgraphs ────────────────────────────────────────────────────────

@@ -1,0 +1,232 @@
+# MediaPipe graph: Desktop 2D top-down Heatmap human pose estimation
+# (CustomLargeCNN + CoordAttention + UDP HeatmapHead, INT8 TFLite).
+
+input_stream: "IMAGE:input_video"
+output_stream: "IMAGE:output_video"
+output_stream: "POSE_LANDMARKS:pose_landmarks"
+
+node {
+  calculator: "FlowLimiterCalculator"
+  input_stream: "input_video"
+  input_stream: "FINISHED:output_video"
+  input_stream_info: {
+    tag_index: "FINISHED"
+    back_edge: true
+  }
+  output_stream: "throttled_input_video"
+  options: {
+    [mediapipe.FlowLimiterCalculatorOptions.ext] {
+      max_in_flight: 1
+      max_in_queue: 1
+    }
+  }
+}
+
+node {
+  calculator: "ImagePropertiesCalculator"
+  input_stream: "IMAGE_CPU:throttled_input_video"
+  output_stream: "SIZE:image_size"
+}
+
+node {
+  calculator: "PreviousLoopbackCalculator"
+  input_stream: "MAIN:throttled_input_video"
+  input_stream: "LOOP:pose_rect_from_landmarks"
+  input_stream_info: {
+    tag_index: "LOOP"
+    back_edge: true
+  }
+  output_stream: "PREV_LOOP:prev_pose_rect_from_landmarks"
+}
+
+node {
+  calculator: "PacketPresenceCalculator"
+  input_stream: "PACKET:prev_pose_rect_from_landmarks"
+  output_stream: "PRESENCE:prev_pose_rect_from_landmarks_is_present"
+}
+
+node {
+  calculator: "GateCalculator"
+  input_stream: "throttled_input_video"
+  input_stream: "image_size"
+  input_stream: "DISALLOW:prev_pose_rect_from_landmarks_is_present"
+  output_stream: "image_for_pose_detection"
+  output_stream: "image_size_for_pose_detection"
+  options: {
+    [mediapipe.GateCalculatorOptions.ext] {
+      empty_packets_as_allow: true
+    }
+  }
+}
+
+node {
+  calculator: "PersonDetectionCpu"
+  input_stream: "IMAGE:image_for_pose_detection"
+  output_stream: "DETECTIONS:pose_detections"
+}
+
+node {
+  calculator: "SplitDetectionVectorCalculator"
+  input_stream: "pose_detections"
+  output_stream: "pose_detection"
+  options: {
+    [mediapipe.SplitVectorCalculatorOptions.ext] {
+      ranges: { begin: 0 end: 1 }
+      element_only: true
+    }
+  }
+}
+
+node {
+  calculator: "AlignmentPointsRectsCalculator"
+  input_stream: "DETECTION:pose_detection"
+  input_stream: "IMAGE_SIZE:image_size_for_pose_detection"
+  output_stream: "NORM_RECT:raw_pose_rect_from_detection"
+  options: {
+    [mediapipe.DetectionsToRectsCalculatorOptions.ext] {
+      rotation_vector_start_keypoint_index: 0
+      rotation_vector_end_keypoint_index: 1
+      rotation_vector_target_angle_degrees: 90
+    }
+  }
+}
+
+node {
+  calculator: "MMPoseRoiCalculator"
+  input_stream: "NORM_RECT:raw_pose_rect_from_detection"
+  input_stream: "IMAGE_SIZE:image_size_for_pose_detection"
+  output_stream: "NORM_RECT:pose_rect_from_detection"
+}
+
+node {
+  calculator: "MergeCalculator"
+  input_stream: "pose_rect_from_detection"
+  input_stream: "prev_pose_rect_from_landmarks"
+  output_stream: "pose_rect"
+}
+
+node {
+  calculator: "ImageToTensorCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_RECT:pose_rect"
+  output_stream: "TENSORS:input_tensors"
+  options: {
+    [mediapipe.ImageToTensorCalculatorOptions.ext] {
+      output_tensor_width: 192
+      output_tensor_height: 256
+      keep_aspect_ratio: true
+      output_tensor_float_range {
+        min: 0.0
+        max: 1.0
+      }
+      border_mode: BORDER_ZERO
+      gpu_origin: TOP_LEFT
+    }
+  }
+}
+
+node {
+  calculator: "InferenceCalculator"
+  input_stream: "TENSORS:input_tensors"
+  output_stream: "TENSORS:heatmap_tensors"
+  options: {
+    [mediapipe.InferenceCalculatorOptions.ext] {
+      model_path: "../models/tflite/custom_large_cnn_coordatt_heatmap_int8.tflite"
+      delegate {
+        xnnpack {
+          num_threads: 4
+        }
+      }
+    }
+  }
+}
+
+node {
+  calculator: "TensorsToHeatmapLandmarksCalculator"
+  input_stream: "TENSORS:heatmap_tensors"
+  output_stream: "NORM_LANDMARKS:crop_pose_landmarks"
+  options: {
+    [dsail.TensorsToHeatmapLandmarksCalculatorOptions.ext] {
+      num_keypoints: 17
+      use_udp: true
+      subpixel_refinement: true
+    }
+  }
+}
+
+node {
+  calculator: "LandmarkProjectionCalculator"
+  input_stream: "NORM_LANDMARKS:crop_pose_landmarks"
+  input_stream: "NORM_RECT:pose_rect"
+  input_stream: "IMAGE_DIMENSIONS:image_size"
+  output_stream: "NORM_LANDMARKS:raw_pose_landmarks"
+}
+
+node {
+  calculator: "LandmarksHoldCalculator"
+  input_stream: "NORM_LANDMARKS:raw_pose_landmarks"
+  input_stream: "TICK:image_size"
+  output_stream: "NORM_LANDMARKS:held_pose_landmarks"
+  options: {
+    [dsail.LandmarksHoldCalculatorOptions.ext] {
+      max_hold_frames: 4
+      enter_threshold: 0.35
+      exit_threshold: 0.2
+    }
+  }
+}
+
+node {
+  calculator: "VisibilitySmoothingCalculator"
+  input_stream: "NORM_LANDMARKS:held_pose_landmarks"
+  output_stream: "NORM_FILTERED_LANDMARKS:vis_smoothed_pose_landmarks"
+  options: {
+    [mediapipe.VisibilitySmoothingCalculatorOptions.ext] {
+      low_pass_filter {
+        alpha: 0.15
+      }
+    }
+  }
+}
+
+node {
+  calculator: "LandmarksSmoothingCalculator"
+  input_stream: "NORM_LANDMARKS:vis_smoothed_pose_landmarks"
+  input_stream: "IMAGE_SIZE:image_size"
+  input_stream: "OBJECT_SCALE_ROI:pose_rect"
+  output_stream: "NORM_FILTERED_LANDMARKS:pose_landmarks"
+  options: {
+    [mediapipe.LandmarksSmoothingCalculatorOptions.ext] {
+      one_euro_filter {
+        min_cutoff: 0.05
+        beta: 80.0
+        derivate_cutoff: 1.0
+      }
+    }
+  }
+}
+
+node {
+  calculator: "MMPoseRoiCalculator"
+  input_stream: "NORM_LANDMARKS:pose_landmarks"
+  input_stream: "IMAGE_SIZE:image_size"
+  output_stream: "NORM_RECT:pose_rect_from_landmarks"
+}
+
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "NORM_LANDMARK_LIST:pose_landmarks"
+  output_stream: "IMAGE:output_video"
+  input_stream_handler {
+    input_stream_handler: "SyncSetInputStreamHandler"
+    options {
+      [mediapipe.SyncSetInputStreamHandlerOptions.ext] {
+        sync_set {
+          tag_index: "IMAGE"
+          tag_index: "NORM_LANDMARK_LIST"
+        }
+      }
+    }
+  }
+}

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "absl/log/absl_log.h"
+#include "custom/calculators/pose/mmpose_roi_calculator.pb.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/landmark.pb.h"
 #include "mediapipe/framework/formats/rect.pb.h"
@@ -57,6 +58,22 @@ class MMPoseRoiCalculator : public mediapipe::CalculatorBase {
 
   absl::Status Open(mediapipe::CalculatorContext* cc) override {
     cc->SetOffset(mediapipe::TimestampDiff(0));
+    const auto& options = cc->Options<MMPoseRoiCalculatorOptions>();
+    if (options.has_target_aspect_ratio()) {
+      target_aspect_ratio_ = options.target_aspect_ratio();
+    }
+    if (options.has_scale_padding()) {
+      scale_padding_ = options.scale_padding();
+    }
+    if (options.has_visibility_threshold()) {
+      visibility_threshold_ = options.visibility_threshold();
+    }
+    if (options.has_min_valid_keypoints()) {
+      min_valid_keypoints_ = options.min_valid_keypoints();
+    }
+    if (options.has_min_box_norm_size()) {
+      min_box_norm_size_ = options.min_box_norm_size();
+    }
     return absl::OkStatus();
   }
 
@@ -69,18 +86,17 @@ class MMPoseRoiCalculator : public mediapipe::CalculatorBase {
     const int img_height = image_size.second;
 
     float cx, cy, w, h;
-    
-    // Hardcoded MMPose config for efficientnet_rtmcc_pose: 192x256 (3:4), pad 1.25.
-    const float target_aspect_ratio = 192.0f / 256.0f; // 0.75
-    const float scale_padding = 1.25f;
+
+    const float target_aspect_ratio = target_aspect_ratio_;
+    const float scale_padding = scale_padding_;
 
     if (cc->Inputs().HasTag(kNormLandmarksTag) && !cc->Inputs().Tag(kNormLandmarksTag).IsEmpty()) {
       const auto& landmarks = cc->Inputs().Tag(kNormLandmarksTag).Get<mediapipe::NormalizedLandmarkList>();
       float min_x = 1e6, max_x = -1e6, min_y = 1e6, max_y = -1e6;
       int valid_count = 0;
-      
+
       for (const auto& lm : landmarks.landmark()) {
-        if (lm.visibility() > 0.1f) {
+        if (lm.visibility() > visibility_threshold_) {
           float px = lm.x() * img_width;
           float py = lm.y() * img_height;
           min_x = std::min(min_x, px);
@@ -90,9 +106,15 @@ class MMPoseRoiCalculator : public mediapipe::CalculatorBase {
           valid_count++;
         }
       }
-      
+
+      if (min_valid_keypoints_ > 0 && valid_count < min_valid_keypoints_) {
+        // Not enough confident keypoints to form a reliable ROI; emit nothing
+        // so the detector re-runs instead of collapsing onto noisy points.
+        return absl::OkStatus();
+      }
+
       if (valid_count == 0) {
-        // Fallback to all keypoints if none are confident
+        // Legacy fallback to all keypoints when min_valid_keypoints_ == 0.
         for (const auto& lm : landmarks.landmark()) {
           float px = lm.x() * img_width;
           float py = lm.y() * img_height;
@@ -102,12 +124,18 @@ class MMPoseRoiCalculator : public mediapipe::CalculatorBase {
           max_y = std::max(max_y, py);
         }
       }
-      
+
       w = max_x - min_x;
       h = max_y - min_y;
       cx = min_x + w * 0.5f;
       cy = min_y + h * 0.5f;
-      
+
+      const float min_px = min_box_norm_size_ * std::max(img_width, img_height);
+      if (w < min_px && h < min_px) {
+        h = std::max(h, min_px);
+        w = std::max(w, min_px * target_aspect_ratio);
+      }
+
     } else if (cc->Inputs().HasTag(kNormRectTag) && !cc->Inputs().Tag(kNormRectTag).IsEmpty()) {
       const auto& rect = cc->Inputs().Tag(kNormRectTag).Get<mediapipe::NormalizedRect>();
       cx = rect.x_center() * img_width;
@@ -145,6 +173,13 @@ class MMPoseRoiCalculator : public mediapipe::CalculatorBase {
     cc->Outputs().Tag(kNormRectTag).Add(out_rect.release(), cc->InputTimestamp());
     return absl::OkStatus();
   }
+
+ private:
+  float target_aspect_ratio_ = 192.0f / 256.0f;
+  float scale_padding_ = 1.25f;
+  float visibility_threshold_ = 0.1f;
+  int min_valid_keypoints_ = 0;
+  float min_box_norm_size_ = 0.05f;
 };
 
 REGISTER_CALCULATOR(MMPoseRoiCalculator);

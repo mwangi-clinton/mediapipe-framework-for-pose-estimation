@@ -1,0 +1,21 @@
+syntax = "proto2";
+
+package dsail;
+
+import "mediapipe/framework/calculator.proto";
+
+message TensorsToHeatmapLandmarksCalculatorOptions {
+  extend mediapipe.CalculatorOptions {
+    optional TensorsToHeatmapLandmarksCalculatorOptions ext = 472918303;
+  }
+
+  // Expected number of keypoints (channels in the NHWC heatmap tensor).
+  optional int32 num_keypoints = 1 [default = 17];
+
+  // If true, maps heatmap indices [0, W-1] -> [0, 1] matching MMPose UDPHeatmap.
+  // If false, maps (idx + 0.5) / W.
+  optional bool use_udp = 2 [default = true];
+
+  // If true, applies 2nd-order sub-pixel peak refinement around each argmax.
+  optional bool subpixel_refinement = 3 [default = true];
+}

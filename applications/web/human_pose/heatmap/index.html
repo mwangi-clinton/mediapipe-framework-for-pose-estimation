@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Heatmap Pose Estimation Web App</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>2D Heatmap Pose Estimation</h1>
+            <p>Powered by MediaPipe WASM (SIMD) &amp; 2D UDP Heatmap Graph</p>
+        </header>
+
+        <main class="app-stage">
+            <div class="video-container">
+                <video id="videoElement" autoplay playsinline style="display:none;"></video>
+                <canvas id="outputCanvas"></canvas>
+
+                <div id="loadingOverlay" class="loading-overlay">
+                    <div class="spinner"></div>
+                    <p id="loadingText">Loading Models &amp; WASM...</p>
+                </div>
+            </div>
+
+            <div class="controls">
+                <select id="modelSelect" class="model-select" disabled>
+                    <option value="fp16" selected>2D Heatmap — FP16 (19 MB)</option>
+                    <option value="fp32">2D Heatmap — FP32 (38 MB)</option>
+                    <option value="int8">2D Heatmap — INT8 (22 MB)</option>
+                </select>
+                <button id="startBtn" class="btn primary" disabled>Start Camera</button>
+                <button id="stopBtn" class="btn secondary" disabled>Stop</button>
+            </div>
+
+            <div class="status-panel">
+                <span class="status-dot"></span>
+                <span id="statusMessage">WASM initialization pending...</span>
+            </div>
+        </main>
+    </div>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>

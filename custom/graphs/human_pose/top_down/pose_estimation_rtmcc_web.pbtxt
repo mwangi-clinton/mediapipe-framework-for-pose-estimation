@@ -1,41 +1,35 @@
-# MediaPipe graph: WebAssembly variant of the RTMCC pose pipeline.
+# MediaPipe graph: WebAssembly (CPU/XNNPACK + WASM SIMD) top-down human pose
+# estimation using CAKD CustomSmallCNN SimCC/RTMCC FP32 + periodic keyframe
+# person detection.
 #
-# Differences from desktop:
-# 1. FlowLimiter back edge is FINISHED:pose_landmarks (no output_video).
-# 2. Model paths are absolute (/models/...) to match Emscripten FS.
-# 3. XNNPack num_threads is 1 (pthreads to be enabled later).
-# 4. PoseRendererCalculator is removed; rendering happens in JS.
+# Differences from the desktop graph (pose_estimation_rtmcc.pbtxt):
+#   - No PoseRendererCalculator: rendering is performed on HTML5 <canvas> in JS,
+#     avoiding full-frame OpenCV copy/draw overhead inside WASM.
+#   - No FlowLimiterCalculator: the Web Worker / PoseEstimatorClient runs one
+#     frame per ProcessFrame() call and skips busy frames in JS.
+#   - Uses PersonDetectionWebCpu and absolute Emscripten MEMFS model paths
+#     ("/models/tflite/...").
+#   - Single-threaded XNNPACK (num_threads: 1) paired with WASM SIMD (-msimd128),
+#     eliminating SharedArrayBuffer / COOP+COEP requirements and pthread deadlocks.
+#
+# Contract:
+#   input_stream:  "IMAGE:input_video"           (ImageFrame, SRGB)
+#   output_stream: "POSE_LANDMARKS:pose_landmarks" (NormalizedLandmarkList, 17 COCO kpts)
 
 input_stream: "IMAGE:input_video"
 output_stream: "POSE_LANDMARKS:pose_landmarks"
 
 node {
-  calculator: "FlowLimiterCalculator"
-  input_stream: "input_video"
-  input_stream: "FINISHED:pose_landmarks"
-  input_stream_info: {
-    tag_index: "FINISHED"
-    back_edge: true
-  }
-  output_stream: "throttled_input_video"
-  options: {
-    [mediapipe.FlowLimiterCalculatorOptions.ext] {
-      max_in_flight: 1
-      max_in_queue: 1
-    }
-  }
-}
-
-node {
   calculator: "ImagePropertiesCalculator"
-  input_stream: "IMAGE_CPU:throttled_input_video"
+  input_stream: "IMAGE_CPU:input_video"
   output_stream: "SIZE:image_size"
 }
 
+# ── Tracking: ROI from the previous frame's raw landmarks ───────────────────
 node {
   calculator: "PreviousLoopbackCalculator"
-  input_stream: "MAIN:throttled_input_video"
-  input_stream: "LOOP:pose_rect_from_landmarks"
+  input_stream: "MAIN:input_video"
+  input_stream: "LOOP:smoothed_pose_rect_from_landmarks"
   input_stream_info: {
     tag_index: "LOOP"
     back_edge: true
@@ -43,28 +37,31 @@ node {
   output_stream: "PREV_LOOP:prev_pose_rect_from_landmarks"
 }
 
+# Triggers person detection on frame 0, on tracking loss, and periodically
+# every 15 frames to eliminate ROI drift, crop collapse, and background lock.
 node {
-  calculator: "PacketPresenceCalculator"
-  input_stream: "PACKET:prev_pose_rect_from_landmarks"
-  output_stream: "PRESENCE:prev_pose_rect_from_landmarks_is_present"
-}
-
-node {
-  calculator: "GateCalculator"
-  input_stream: "throttled_input_video"
-  input_stream: "image_size"
-  input_stream: "DISALLOW:prev_pose_rect_from_landmarks_is_present"
-  output_stream: "image_for_pose_detection"
-  output_stream: "image_size_for_pose_detection"
+  calculator: "PeriodicDetectionTriggerCalculator"
+  input_stream: "NORM_RECT:prev_pose_rect_from_landmarks"
+  input_stream: "TICK:image_size"
+  output_stream: "ALLOW_DETECTION:allow_detection"
   options: {
-    [mediapipe.GateCalculatorOptions.ext] {
-      empty_packets_as_allow: true
+    [dsail.PeriodicDetectionTriggerCalculatorOptions.ext] {
+      redetect_interval_frames: 15
     }
   }
 }
 
 node {
-  calculator: "PersonDetectionCpu"
+  calculator: "GateCalculator"
+  input_stream: "input_video"
+  input_stream: "image_size"
+  input_stream: "ALLOW:allow_detection"
+  output_stream: "image_for_pose_detection"
+  output_stream: "image_size_for_pose_detection"
+}
+
+node {
+  calculator: "PersonDetectionWebCpu"
   input_stream: "IMAGE:image_for_pose_detection"
   output_stream: "DETECTIONS:pose_detections"
 }
@@ -102,16 +99,26 @@ node {
   output_stream: "NORM_RECT:pose_rect_from_detection"
 }
 
+# Arbitrates between detector ROI and previous-frame ROI. If the detector ran
+# and saw no person, emits nothing so pose inference is skipped immediately.
 node {
-  calculator: "MergeCalculator"
-  input_stream: "pose_rect_from_detection"
-  input_stream: "prev_pose_rect_from_landmarks"
-  output_stream: "pose_rect"
+  calculator: "RoiReconcileCalculator"
+  input_stream: "DETECTION_RECT:pose_rect_from_detection"
+  input_stream: "DETECTION_RAN:allow_detection"
+  input_stream: "PREV_RECT:prev_pose_rect_from_landmarks"
+  output_stream: "NORM_RECT:pose_rect"
+  options: {
+    [dsail.RoiReconcileCalculatorOptions.ext] {
+      min_iou_threshold: 0.25
+    }
+  }
 }
 
+# Crop ROI to 192x256 RGB float tensor in [0.0, 1.0]. ImageNet mean/std
+# normalization is baked into the CAKD TFLite model.
 node {
   calculator: "ImageToTensorCalculator"
-  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "IMAGE:input_video"
   input_stream: "NORM_RECT:pose_rect"
   output_stream: "TENSORS:input_tensors"
   options: {
@@ -120,8 +127,8 @@ node {
       output_tensor_height: 256
       keep_aspect_ratio: true
       output_tensor_float_range {
-        min: -2.0
-        max: 2.5
+        min: 0.0
+        max: 1.0
       }
       border_mode: BORDER_ZERO
       gpu_origin: TOP_LEFT
@@ -135,7 +142,7 @@ node {
   output_stream: "TENSORS:simcc_tensors"
   options: {
     [mediapipe.InferenceCalculatorOptions.ext] {
-      model_path: "/models/tflite/efficientnet_rtmcc_pose_f32.tflite"
+      model_path: "/models/tflite/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite"
       delegate {
         xnnpack {
           num_threads: 1
@@ -156,6 +163,8 @@ node {
       input_width: 192
       input_height: 256
       confidence_window_radius: 5
+      # CAKD CustomCNN RTMCC models were trained with KLDiscretLoss(beta=10.0).
+      softmax_temperature: 10.0
     }
   }
 }
@@ -168,6 +177,36 @@ node {
   output_stream: "NORM_LANDMARKS:raw_pose_landmarks"
 }
 
+# ── Tracking ROI branch (unsmoothed, non-held landmarks -> fast RectSmoothing)
+node {
+  calculator: "MMPoseRoiCalculator"
+  input_stream: "NORM_LANDMARKS:raw_pose_landmarks"
+  input_stream: "IMAGE_SIZE:image_size"
+  output_stream: "NORM_RECT:pose_rect_from_landmarks"
+  options: {
+    [dsail.MMPoseRoiCalculatorOptions.ext] {
+      min_valid_keypoints: 4
+      min_box_norm_size: 0.05
+    }
+  }
+}
+
+node {
+  calculator: "RectSmoothingCalculator"
+  input_stream: "NORM_RECT:pose_rect_from_landmarks"
+  output_stream: "NORM_RECT:smoothed_pose_rect_from_landmarks"
+  options: {
+    [mediapipe.LandmarksSmoothingCalculatorOptions.ext] {
+      one_euro_filter {
+        min_cutoff: 1.0
+        beta: 20.0
+        derivate_cutoff: 1.0
+      }
+    }
+  }
+}
+
+# ── Output smoothing branch ──────────────────────────────────────────────────
 node {
   calculator: "LandmarksHoldCalculator"
   input_stream: "NORM_LANDMARKS:raw_pose_landmarks"
@@ -175,9 +214,10 @@ node {
   output_stream: "NORM_LANDMARKS:held_pose_landmarks"
   options: {
     [dsail.LandmarksHoldCalculatorOptions.ext] {
-      max_hold_frames: 4
-      enter_threshold: 0.3
-      exit_threshold: 0.15
+      max_hold_frames: 3
+      enter_threshold: 0.25
+      exit_threshold: 0.12
+      top_k_keypoints: 8
     }
   }
 }
@@ -189,7 +229,7 @@ node {
   options: {
     [mediapipe.VisibilitySmoothingCalculatorOptions.ext] {
       low_pass_filter {
-        alpha: 0.1
+        alpha: 0.15
       }
     }
   }
@@ -210,11 +250,4 @@ node {
       }
     }
   }
-}
-
-node {
-  calculator: "MMPoseRoiCalculator"
-  input_stream: "NORM_LANDMARKS:pose_landmarks"
-  input_stream: "IMAGE_SIZE:image_size"
-  output_stream: "NORM_RECT:pose_rect_from_landmarks"
 }

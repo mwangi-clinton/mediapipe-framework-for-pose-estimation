@@ -1,309 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pose Estimation Demo</title>
-  <meta name="description" content="Real-time human pose estimation using RTMPose and SimCC natively in JavaScript and TFLite WASM.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    :root {
-      --bg:       #080c14;
-      --surface:  #0e1624;
-      --border:   #1e2d45;
-      --accent:   #00d4ff;
-      --accent2:  #7c3aed;
-      --green:    #22c55e;
-      --red:      #ef4444;
-      --text:     #e2e8f0;
-      --muted:    #64748b;
-      --radius:   12px;
-    }
-
-    html, body {
-      min-height: 100vh;
-      background: var(--bg);
-      color: var(--text);
-      font-family: 'Inter', system-ui, sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-
-    /* ── Top header ── */
-    header {
-      width: 100%;
-      max-width: 900px;
-      padding: 28px 24px 0;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font: 600 11px/1 'JetBrains Mono', monospace;
-      letter-spacing: .08em;
-      text-transform: uppercase;
-      color: var(--accent);
-      padding: 4px 10px;
-      border: 1px solid var(--accent);
-      border-radius: 99px;
-      width: fit-content;
-    }
-    .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 2s infinite; }
-    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
-
-    h1 {
-      font-size: clamp(1.3rem, 3vw, 1.9rem);
-      font-weight: 700;
-      line-height: 1.2;
-      background: linear-gradient(135deg, var(--text) 0%, var(--accent) 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-    .subtitle {
-      font-size: .85rem;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    /* ── Status bar ── */
-    #status-bar {
-      width: 100%;
-      max-width: 900px;
-      padding: 10px 24px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    .status-dot {
-      width: 8px; height: 8px;
-      border-radius: 50%;
-      background: var(--muted);
-      flex-shrink: 0;
-      transition: background .3s;
-    }
-    .status-dot.ok  { background: var(--green); box-shadow: 0 0 6px var(--green); }
-    .status-dot.err { background: var(--red);   box-shadow: 0 0 6px var(--red); }
-    .status-dot.run { background: var(--accent); box-shadow: 0 0 6px var(--accent); animation: pulse 1s infinite; }
-    #status-text {
-      font-size: .82rem;
-      color: var(--muted);
-      font-family: 'JetBrains Mono', monospace;
-    }
-
-    /* ── Main video stage ── */
-    main {
-      width: 100%;
-      max-width: 900px;
-      padding: 0 24px;
-      flex: 1;
-    }
-    .stage {
-      position: relative;
-      border-radius: var(--radius);
-      overflow: hidden;
-      border: 1px solid var(--border);
-      background: #000;
-      box-shadow: 0 0 40px rgba(0,212,255,.07), 0 20px 60px rgba(0,0,0,.5);
-      line-height: 0;
-    }
-    #output-canvas {
-      width: 100%;
-      height: auto;
-      display: block;
-      border-radius: var(--radius);
-    }
-    video { display: none; }
-
-    /* HUD overlays inside the stage */
-    .hud {
-      position: absolute;
-      pointer-events: none;
-    }
-    #fps-counter {
-      top: 12px; left: 12px;
-      font: 700 13px/1 'JetBrains Mono', monospace;
-      color: var(--green);
-      text-shadow: 0 0 8px rgba(34,197,94,.6);
-      background: rgba(0,0,0,.55);
-      padding: 4px 8px;
-      border-radius: 6px;
-      border: 1px solid rgba(34,197,94,.25);
-    }
-    #mode-tag {
-      top: 12px; right: 12px;
-      font: 600 10px/1 'JetBrains Mono', monospace;
-      letter-spacing: .06em;
-      text-transform: uppercase;
-      color: var(--accent);
-      background: rgba(0,0,0,.6);
-      border: 1px solid rgba(0,212,255,.3);
-      padding: 5px 9px;
-      border-radius: 6px;
-    }
-
-    /* ── Info cards below stage ── */
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 12px;
-      padding: 16px 0 32px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px 16px;
-    }
-    .card-label {
-      font: 600 10px/1 'JetBrains Mono', monospace;
-      text-transform: uppercase;
-      letter-spacing: .08em;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
-    .card-value {
-      font-size: 1rem;
-      font-weight: 600;
-      color: var(--text);
-    }
-    .card-value small {
-      font-size: .7rem;
-      font-weight: 400;
-      color: var(--muted);
-      margin-left: 3px;
-    }
-
-    /* ── Pipeline diagram ── */
-    .pipeline {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      padding: 0 0 32px;
-    }
-    .pipe-node {
-      font: 600 11px/1 'JetBrains Mono', monospace;
-      padding: 6px 12px;
-      border-radius: 6px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .pipe-node.wasm { border-color: var(--accent2); color: var(--accent2); }
-    .pipe-node.tflite { border-color: var(--accent); color: var(--accent); }
-    .pipe-arrow { color: var(--muted); font-size: .9rem; }
-
-    /* ── Loading overlay ── */
-    #loading-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(8,12,20,.92);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 20px;
-      z-index: 100;
-      transition: opacity .5s;
-    }
-    #loading-overlay.hidden { opacity: 0; pointer-events: none; }
-    .spinner {
-      width: 48px; height: 48px;
-      border: 3px solid var(--border);
-      border-top-color: var(--accent);
-      border-radius: 50%;
-      animation: spin .8s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    #loading-msg {
-      font: 600 .9rem 'JetBrains Mono', monospace;
-      color: var(--accent);
-    }
-    #loading-steps { font-size: .78rem; color: var(--muted); text-align: center; line-height: 1.8; }
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RTMCC Pose Estimation Web App</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏃</text></svg>">
+    <link rel="stylesheet" href="style.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
+    <div class="container">
+        <header>
+            <h1>RTMCC Pose Estimation</h1>
+            <p>Powered by MediaPipe WASM (SIMD) &amp; SimCC/RTMCC Graph</p>
+        </header>
 
-  <!-- Loading overlay shown until pipeline is ready -->
-  <div id="loading-overlay">
-    <div class="spinner"></div>
-    <div id="loading-msg">Initialising…</div>
-    <div id="loading-steps">
-      Step 1 of 2: Loading TFLite model (WASM inference)<br>
-      Step 2 of 2: Starting webcam
-    </div>
-  </div>
+        <main class="app-stage">
+            <div class="video-container">
+                <video id="videoElement" autoplay playsinline style="display:none;"></video>
+                <canvas id="outputCanvas"></canvas>
 
-  <header>
-    <span class="badge">DeKUT-DSAIL · WebAssembly</span>
-    <h1>Pose Estimation in the Browser</h1>
-    <p class="subtitle">
-      Real-time COCO-17 keypoint detection running entirely client-side.<br>
-      TFLite inference via <strong>tfjs-tflite WASM</strong> · Post-processing via <strong>Emscripten WASM</strong>.
-    </p>
-  </header>
+                <div id="loadingOverlay" class="loading-overlay">
+                    <div class="spinner"></div>
+                    <p id="loadingText">Loading Models &amp; WASM...</p>
+                </div>
+            </div>
 
-  <!-- Status row -->
-  <div id="status-bar">
-    <div class="status-dot" id="status-dot"></div>
-    <span id="status-text">loading…</span>
-  </div>
+            <div class="controls">
+                <button id="startBtn" class="btn primary" disabled>Start Camera</button>
+                <button id="stopBtn" class="btn secondary" disabled>Stop</button>
+            </div>
 
-  <main>
-    <div class="stage">
-      <video id="webcam" playsinline muted></video>
-      <canvas id="output-canvas" width="640" height="480"></canvas>
-      <div class="hud" id="fps-counter">– fps</div>
-      <div class="hud" id="mode-tag">WASM · Live</div>
+            <div class="status-panel">
+                <span class="status-dot"></span>
+                <span id="statusMessage">WASM initialization pending...</span>
+            </div>
+        </main>
     </div>
 
-    <!-- Metric cards -->
-    <div class="cards">
-      <div class="card">
-        <div class="card-label">Inference</div>
-        <div class="card-value" id="card-infer">–<small>ms</small></div>
-      </div>
-      <div class="card">
-        <div class="card-label">Model Input</div>
-        <div class="card-value">192 × 256<small>px</small></div>
-      </div>
-      <div class="card">
-        <div class="card-label">SimCC Output</div>
-        <div class="card-value">17 kpts<small>X/Y BINS</small></div>
-      </div>
-      <div class="card">
-        <div class="card-label">Decoder</div>
-        <div class="card-value">SimCC<small>NATIVE JS</small></div>
-      </div>
-    </div>
-
-    <!-- Pipeline diagram -->
-    <div class="pipeline">
-      <span class="pipe-node">Webcam</span>
-      <span class="pipe-arrow">→</span>
-      <span class="pipe-node">Crop&amp;Resize<br>(JS)</span>
-      <span class="pipe-arrow">→</span>
-      <span class="pipe-node tflite">TFLite<br>WASM</span>
-      <span class="pipe-arrow">→</span>
-      <span class="pipe-node wasm">SimCC Argmax<br>(JS Native)</span>
-      <span class="pipe-arrow">→</span>
-      <span class="pipe-node">Canvas<br>Overlay</span>
-    </div>
-  </main>
-
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.20.0/dist/tf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite@0.0.1-alpha.9/dist/tf-tflite.min.js"></script>
-
-  <!-- Main application logic -->
-  <script src="main.js"></script>
+    <script type="module" src="app.js"></script>
 </body>
 </html>

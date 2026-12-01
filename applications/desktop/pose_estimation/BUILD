@@ -9,7 +9,9 @@ cc_binary(
     srcs = ["demo_run_graph_main.cc"],
     deps = [
         "//custom/graphs:pose_estimation_graph",
+        "//custom/graphs:pose_estimation_heatmap_graph",
         "//custom/graphs:pose_estimation_rtmcc_graph",
+        "//mediapipe/calculators/tensor:inference_calculator_utils",
         "//mediapipe/framework:calculator_framework",
         "//mediapipe/framework/stream_handler:sync_set_input_stream_handler",
         "//mediapipe/framework/formats:image_frame",

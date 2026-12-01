@@ -1,0 +1,43 @@
+// Copyright 2026 DeKUT-DSAIL.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto2";
+
+package dsail;
+
+import "mediapipe/framework/calculator_options.proto";
+
+// Options for MMPoseRoiCalculator.
+message MMPoseRoiCalculatorOptions {
+  extend mediapipe.CalculatorOptions {
+    optional MMPoseRoiCalculatorOptions ext = 329514787;
+  }
+
+  // Target crop aspect ratio (width / height). Default: 0.75 (192x256).
+  optional float target_aspect_ratio = 1 [default = 0.75];
+
+  // Padding multiplier applied after aspect-ratio expansion. Default: 1.25.
+  optional float scale_padding = 2 [default = 1.25];
+
+  // Keypoint visibility threshold for landmark-to-ROI bounding box. Default: 0.1.
+  optional float visibility_threshold = 3 [default = 0.1];
+
+  // Minimum number of keypoints above visibility_threshold required to emit a
+  // landmark-derived ROI (0 keeps legacy fallback to all landmarks).
+  optional int32 min_valid_keypoints = 4 [default = 0];
+
+  // Minimum normalized box extent (max(width, height)) below which a
+  // landmark-derived ROI is clamped so the crop never collapses to a point.
+  optional float min_box_norm_size = 5 [default = 0.05];
+}

@@ -129,11 +129,23 @@ cc_library(
     ],
 )
 
+mediapipe_proto_library(
+    name = "mmpose_roi_calculator_proto",
+    srcs = ["mmpose_roi_calculator.proto"],
+    def_java_lite_proto = False,
+    def_java_proto = False,
+    deps = [
+        "//mediapipe/framework:calculator_options_proto",
+        "//mediapipe/framework:calculator_proto",
+    ],
+)
+
 cc_library(
     name = "mmpose_roi_calculator",
     srcs = ["mmpose_roi_calculator.cc"],
     visibility = ["//visibility:public"],
     deps = [
+        ":mmpose_roi_calculator_cc_proto",
         "//mediapipe/framework:calculator_framework",
         "//mediapipe/framework/formats:landmark_cc_proto",
         "//mediapipe/framework/formats:rect_cc_proto",
@@ -142,4 +154,56 @@ cc_library(
         "@com_google_absl//absl/log:absl_log",
     ],
     alwayslink = 1,
+)
+
+mediapipe_proto_library(
+    name = "periodic_detection_trigger_calculator_proto",
+    srcs = ["periodic_detection_trigger_calculator.proto"],
+    def_java_lite_proto = False,
+    def_java_proto = False,
+    deps = [
+        "//mediapipe/framework:calculator_options_proto",
+        "//mediapipe/framework:calculator_proto",
+    ],
+)
+
+cc_library(
+    name = "periodic_detection_trigger_calculator",
+    srcs = ["periodic_detection_trigger_calculator.cc"],
+    hdrs = ["periodic_detection_trigger_calculator.h"],
+    alwayslink = 1,
+    deps = [
+        ":periodic_detection_trigger_calculator_cc_proto",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/port:status",
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+    ],
+)
+
+mediapipe_proto_library(
+    name = "roi_reconcile_calculator_proto",
+    srcs = ["roi_reconcile_calculator.proto"],
+    def_java_lite_proto = False,
+    def_java_proto = False,
+    deps = [
+        "//mediapipe/framework:calculator_options_proto",
+        "//mediapipe/framework:calculator_proto",
+    ],
+)
+
+cc_library(
+    name = "roi_reconcile_calculator",
+    srcs = ["roi_reconcile_calculator.cc"],
+    hdrs = ["roi_reconcile_calculator.h"],
+    alwayslink = 1,
+    deps = [
+        ":roi_reconcile_calculator_cc_proto",
+        "//mediapipe/framework:calculator_framework",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/port:status",
+        "@com_google_absl//absl/log:absl_log",
+        "@com_google_absl//absl/status",
+    ],
 )

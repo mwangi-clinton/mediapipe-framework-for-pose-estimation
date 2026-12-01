@@ -1,0 +1,34 @@
+// Copyright 2026 DeKUT-DSAIL.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto2";
+
+package dsail;
+
+import "mediapipe/framework/calculator_options.proto";
+
+// Options for PeriodicDetectionTriggerCalculator, which triggers person
+// detection on frame 0, whenever tracking is lost, and periodically every
+// `redetect_interval_frames` frames to eliminate ROI drift and crop collapse.
+message PeriodicDetectionTriggerCalculatorOptions {
+  extend mediapipe.CalculatorOptions {
+    optional PeriodicDetectionTriggerCalculatorOptions ext = 329514785;
+  }
+
+  // Number of tracked frames between periodic detector refreshes.
+  //   0  -> run detection on every frame.
+  //   >0 -> run detection after this many consecutive tracked frames (default 15).
+  //   <0 -> never refresh periodically; detect only when NORM_RECT is empty.
+  optional int32 redetect_interval_frames = 1 [default = 15];
+}

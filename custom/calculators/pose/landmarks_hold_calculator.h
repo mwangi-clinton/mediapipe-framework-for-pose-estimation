@@ -83,6 +83,7 @@ class LandmarksHoldCalculator : public mediapipe::CalculatorBase {
   int max_hold_frames_ = 5;
   float enter_threshold_ = 0.3f;
   float exit_threshold_ = 0.15f;
+  int top_k_keypoints_ = 0;
 
   bool tracking_alive_ = false;
   int held_frames_ = 0;

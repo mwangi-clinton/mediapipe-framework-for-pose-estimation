@@ -70,9 +70,7 @@ node {
       # TODO: download MediaPipe's pose_detection.tflite into models/tflite/.
       model_path: "../models/tflite/pose_detection.tflite"
       delegate {
-        xnnpack {
-          num_threads: 4
-        }
+        xnnpack {}
       }
     }
   }

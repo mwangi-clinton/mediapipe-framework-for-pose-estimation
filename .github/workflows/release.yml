@@ -1,0 +1,268 @@
+name: Build & Publish Pre-Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.1.0-rc.1)'
+        required: true
+        default: 'v1.1.0-rc.1'
+      prerelease:
+        description: 'Mark GitHub release as Pre-release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  BAZEL_VERSION: '7.7.0'
+
+jobs:
+  build-linux-and-wasm:
+    name: Linux Desktop & WebAssembly (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository + submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Bazelisk
+        uses: bazel-contrib/setup-bazelisk@v3
+
+      - name: Cache Bazel repository & disk cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            ~/.cache/bazelisk
+          key: bazel-linux-wasm-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+          restore-keys: |
+            bazel-linux-wasm-
+
+      - name: Install OpenCV & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopencv-dev zip python3
+          if [ ! -e /usr/include/opencv2 ] && [ -d /usr/include/opencv4/opencv2 ]; then
+            sudo ln -s /usr/include/opencv4/opencv2 /usr/include/opencv2
+          fi
+
+      - name: Build Linux desktop pose_estimation_app
+        run: |
+          cd mediapipe
+          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt \
+            --define=MEDIAPIPE_DISABLE_GPU=1 \
+            //applications/desktop/pose_estimation:pose_estimation_app
+
+      - name: Stage Linux desktop archive
+        env:
+          POSE_MODEL_URL: ${{ vars.POSE_MODEL_URL }}
+          DETECTOR_MODEL_URL: ${{ vars.DETECTOR_MODEL_URL }}
+        run: |
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ -n "${POSE_MODEL_URL}" ] && [ -n "${DETECTOR_MODEL_URL}" ]; then
+            mkdir -p models/weights models/tflite
+            curl -fL "${POSE_MODEL_URL}" -o models/weights/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite
+            curl -fL "${DETECTOR_MODEL_URL}" -o models/tflite/pose_detection.tflite
+          fi
+          TARGET=desktop ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
+
+      - name: Build WebAssembly RTMCC bundle
+        run: |
+          cd mediapipe
+          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt --config=wasm \
+            //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
+
+      - name: Stage WebAssembly archive
+        run: |
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          TARGET=web ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
+
+      - name: Upload Linux & WASM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-and-wasm-release
+          path: |
+            release_bundle/dsail-human-pose-desktop-*.tar.gz
+            release_bundle/dsail-human-pose-web-wasm-*.zip
+
+  build-windows:
+    name: Windows x86_64 Desktop
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Enable symlinks & checkout repository + submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Create Windows directory junctions for MediaPipe workspace links
+        run: |
+          foreach ($dir in @('applications', 'custom', 'tests')) {
+            $link = Join-Path 'mediapipe' $dir
+            if (Test-Path $link) {
+              Remove-Item $link -Force -Recurse
+            }
+            cmd /c mklink /J $link (Resolve-Path $dir).Path
+          }
+
+      - name: Setup MSYS2 & Bazelisk
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: git zip unzip
+
+      - uses: bazel-contrib/setup-bazelisk@v3
+
+      - name: Cache Bazel repository
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            ~/.cache/bazelisk
+          key: bazel-windows-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+          restore-keys: |
+            bazel-windows-
+
+      - name: Install OpenCV 3.4.10 to C:\opencv
+        run: |
+          if (!(Test-Path 'C:\opencv\build\x64\vc15\lib\opencv_world3410.lib')) {
+            curl.exe -fL -o "$env:TEMP\opencv3410.exe" "https://github.com/opencv/opencv/releases/download/3.4.10/opencv-3.4.10-vc14_vc15.exe"
+            7z x -y "-oC:\" "$env:TEMP\opencv3410.exe"
+          }
+
+      - name: Build Windows pose_estimation_app.exe
+        env:
+          BAZEL_SH: C:\msys64\usr\bin\bash.exe
+        run: |
+          Push-Location mediapipe
+          $env:USE_BAZEL_VERSION = "${{ env.BAZEL_VERSION }}"
+          bazel build -c opt --define=MEDIAPIPE_DISABLE_GPU=1 --copt=/O2 //applications/desktop/pose_estimation:pose_estimation_app
+          Pop-Location
+
+      - name: Stage Windows desktop archive
+        shell: C:\msys64\usr\bin\bash.exe -eo pipefail -c "{0}"
+        env:
+          MSYSTEM: MINGW64
+          CHERE_INVOKING: yes
+          POSE_MODEL_URL: ${{ vars.POSE_MODEL_URL }}
+          DETECTOR_MODEL_URL: ${{ vars.DETECTOR_MODEL_URL }}
+        run: |
+          export PATH="/mingw64/bin:/usr/bin:$PATH"
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ -n "${POSE_MODEL_URL}" ] && [ -n "${DETECTOR_MODEL_URL}" ]; then
+            mkdir -p models/weights models/tflite
+            curl -fL "${POSE_MODEL_URL}" -o models/weights/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite
+            curl -fL "${DETECTOR_MODEL_URL}" -o models/tflite/pose_detection.tflite
+          fi
+          TARGET=desktop ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: release_bundle/dsail-human-pose-desktop-windows-*.zip
+
+  build-macos:
+    name: macOS Desktop
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository + submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Bazelisk
+        uses: bazel-contrib/setup-bazelisk@v3
+
+      - name: Cache Bazel repository
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/bazel
+            ~/.cache/bazelisk
+          key: bazel-macos-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+          restore-keys: |
+            bazel-macos-
+
+      - name: Install OpenCV via Homebrew & wire MediaPipe macos_opencv path
+        run: |
+          brew install opencv
+          OPENCV_PREFIX="$(brew --prefix opencv)"
+          sudo mkdir -p /usr/local/opt
+          sudo ln -sfn "${OPENCV_PREFIX}" /usr/local/opt/opencv@3
+          if [ ! -e "${OPENCV_PREFIX}/include/opencv2" ] && [ -d "${OPENCV_PREFIX}/include/opencv4/opencv2" ]; then
+            ln -sfn "${OPENCV_PREFIX}/include/opencv4/opencv2" "${OPENCV_PREFIX}/include/opencv2"
+          fi
+
+      - name: Build macOS pose_estimation_app
+        run: |
+          cd mediapipe
+          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt \
+            --define=MEDIAPIPE_DISABLE_GPU=1 \
+            //applications/desktop/pose_estimation:pose_estimation_app
+
+      - name: Stage macOS desktop archive
+        env:
+          POSE_MODEL_URL: ${{ vars.POSE_MODEL_URL }}
+          DETECTOR_MODEL_URL: ${{ vars.DETECTOR_MODEL_URL }}
+        run: |
+          VERSION="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ -n "${POSE_MODEL_URL}" ] && [ -n "${DETECTOR_MODEL_URL}" ]; then
+            mkdir -p models/weights models/tflite
+            curl -fL "${POSE_MODEL_URL}" -o models/weights/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite
+            curl -fL "${DETECTOR_MODEL_URL}" -o models/tflite/pose_detection.tflite
+          fi
+          TARGET=desktop ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: release_bundle/dsail-human-pose-desktop-macos-*.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release / Pre-release
+    needs:
+      - build-linux-and-wasm
+      - build-windows
+      - build-macos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Determine release tag & prerelease flag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            PRERELEASE="${{ github.event.inputs.prerelease }}"
+          elif [[ "${TAG}" == *-* ]]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: DSAIL Human Pose Estimation ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            dist-artifacts/*.zip
+            dist-artifacts/*.tar.gz

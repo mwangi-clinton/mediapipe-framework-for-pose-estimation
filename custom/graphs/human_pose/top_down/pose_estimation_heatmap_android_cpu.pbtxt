@@ -1,18 +1,19 @@
-# MediaPipe graph: WebAssembly variant of the RTMCC pose pipeline.
+# MediaPipe graph: Android mobile (CPU/XNNPACK) 2D top-down Heatmap human pose
+# estimation (CustomLargeCNN + CoordAttention + UDP HeatmapHead).
 #
-# Differences from desktop:
-# 1. FlowLimiter back edge is FINISHED:pose_landmarks (no output_video).
-# 2. Model paths are absolute (/models/...) to match Emscripten FS.
-# 3. XNNPack num_threads is 1 (pthreads to be enabled later).
-# 4. PoseRendererCalculator is removed; rendering happens in JS.
+# Assets expected at APK/AAR assets root:
+#   - pose_detection.tflite
+#   - custom_large_cnn_coordatt_heatmap_fp16.tflite
 
-input_stream: "IMAGE:input_video"
-output_stream: "POSE_LANDMARKS:pose_landmarks"
+input_stream: "input_video"
+
+output_stream: "output_video"
+output_stream: "pose_landmarks"
 
 node {
   calculator: "FlowLimiterCalculator"
   input_stream: "input_video"
-  input_stream: "FINISHED:pose_landmarks"
+  input_stream: "FINISHED:output_video"
   input_stream_info: {
     tag_index: "FINISHED"
     back_edge: true
@@ -27,14 +28,20 @@ node {
 }
 
 node {
+  calculator: "GpuBufferToImageFrameCalculator"
+  input_stream: "throttled_input_video"
+  output_stream: "input_video_cpu"
+}
+
+node {
   calculator: "ImagePropertiesCalculator"
-  input_stream: "IMAGE_CPU:throttled_input_video"
+  input_stream: "IMAGE_CPU:input_video_cpu"
   output_stream: "SIZE:image_size"
 }
 
 node {
   calculator: "PreviousLoopbackCalculator"
-  input_stream: "MAIN:throttled_input_video"
+  input_stream: "MAIN:input_video_cpu"
   input_stream: "LOOP:pose_rect_from_landmarks"
   input_stream_info: {
     tag_index: "LOOP"
@@ -51,7 +58,7 @@ node {
 
 node {
   calculator: "GateCalculator"
-  input_stream: "throttled_input_video"
+  input_stream: "input_video_cpu"
   input_stream: "image_size"
   input_stream: "DISALLOW:prev_pose_rect_from_landmarks_is_present"
   output_stream: "image_for_pose_detection"
@@ -64,7 +71,7 @@ node {
 }
 
 node {
-  calculator: "PersonDetectionCpu"
+  calculator: "PersonDetectionAndroidCpu"
   input_stream: "IMAGE:image_for_pose_detection"
   output_stream: "DETECTIONS:pose_detections"
 }
@@ -111,7 +118,7 @@ node {
 
 node {
   calculator: "ImageToTensorCalculator"
-  input_stream: "IMAGE:throttled_input_video"
+  input_stream: "IMAGE:input_video_cpu"
   input_stream: "NORM_RECT:pose_rect"
   output_stream: "TENSORS:input_tensors"
   options: {
@@ -120,8 +127,8 @@ node {
       output_tensor_height: 256
       keep_aspect_ratio: true
       output_tensor_float_range {
-        min: -2.0
-        max: 2.5
+        min: 0.0
+        max: 1.0
       }
       border_mode: BORDER_ZERO
       gpu_origin: TOP_LEFT
@@ -132,13 +139,13 @@ node {
 node {
   calculator: "InferenceCalculator"
   input_stream: "TENSORS:input_tensors"
-  output_stream: "TENSORS:simcc_tensors"
+  output_stream: "TENSORS:heatmap_tensors"
   options: {
     [mediapipe.InferenceCalculatorOptions.ext] {
-      model_path: "/models/tflite/efficientnet_rtmcc_pose_f32.tflite"
+      model_path: "custom_large_cnn_coordatt_heatmap_fp16.tflite"
       delegate {
         xnnpack {
-          num_threads: 1
+          num_threads: 4
         }
       }
     }
@@ -146,16 +153,14 @@ node {
 }
 
 node {
-  calculator: "TensorsToSimCCLandmarksCalculator"
-  input_stream: "TENSORS:simcc_tensors"
+  calculator: "TensorsToHeatmapLandmarksCalculator"
+  input_stream: "TENSORS:heatmap_tensors"
   output_stream: "NORM_LANDMARKS:crop_pose_landmarks"
   options: {
-    [dsail.TensorsToSimCCLandmarksCalculatorOptions.ext] {
+    [dsail.TensorsToHeatmapLandmarksCalculatorOptions.ext] {
       num_keypoints: 17
-      simcc_split_ratio: 2.0
-      input_width: 192
-      input_height: 256
-      confidence_window_radius: 5
+      use_udp: true
+      subpixel_refinement: true
     }
   }
 }
@@ -176,8 +181,8 @@ node {
   options: {
     [dsail.LandmarksHoldCalculatorOptions.ext] {
       max_hold_frames: 4
-      enter_threshold: 0.3
-      exit_threshold: 0.15
+      enter_threshold: 0.35
+      exit_threshold: 0.2
     }
   }
 }
@@ -189,7 +194,7 @@ node {
   options: {
     [mediapipe.VisibilitySmoothingCalculatorOptions.ext] {
       low_pass_filter {
-        alpha: 0.1
+        alpha: 0.15
       }
     }
   }
@@ -217,4 +222,28 @@ node {
   input_stream: "NORM_LANDMARKS:pose_landmarks"
   input_stream: "IMAGE_SIZE:image_size"
   output_stream: "NORM_RECT:pose_rect_from_landmarks"
+}
+
+node {
+  calculator: "PoseRendererCalculator"
+  input_stream: "IMAGE:input_video_cpu"
+  input_stream: "NORM_LANDMARK_LIST:pose_landmarks"
+  output_stream: "IMAGE:output_video_cpu"
+  input_stream_handler {
+    input_stream_handler: "SyncSetInputStreamHandler"
+    options {
+      [mediapipe.SyncSetInputStreamHandlerOptions.ext] {
+        sync_set {
+          tag_index: "IMAGE"
+          tag_index: "NORM_LANDMARK_LIST"
+        }
+      }
+    }
+  }
+}
+
+node {
+  calculator: "ImageFrameToGpuBufferCalculator"
+  input_stream: "output_video_cpu"
+  output_stream: "output_video"
 }

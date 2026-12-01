@@ -173,4 +173,30 @@ cc_test(
     ],
 )
 
+cc_test(
+    name = "periodic_detection_trigger_calculator_test",
+    srcs = ["periodic_detection_trigger_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/pose:periodic_detection_trigger_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
+cc_test(
+    name = "roi_reconcile_calculator_test",
+    srcs = ["roi_reconcile_calculator_test.cc"],
+    linkstatic = 1,
+    deps = [
+        "//custom/calculators/pose:roi_reconcile_calculator",
+        "//mediapipe/framework:calculator_runner",
+        "//mediapipe/framework/formats:rect_cc_proto",
+        "//mediapipe/framework/port:gtest_main",
+        "//mediapipe/framework/port:status_matchers",
+    ],
+)
+
 

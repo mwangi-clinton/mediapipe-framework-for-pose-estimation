@@ -163,36 +163,11 @@ TEST(TensorsToSimCCLandmarksCalculatorTest, AcceptsRank2Tensors) {
               static_cast<float>(x_peak) / kSplitRatio / kInputWidth, 1e-6f);
 }
 
-TEST(TensorsToSimCCLandmarksCalculatorTest, SuppressesLowConfidenceFrames) {
-  // Uniform logits -> softmax score per axis ~ 1/bins, i.e. near-zero average
-  // visibility; below the threshold the calculator must emit nothing.
-  auto runner = MakeRunner("min_avg_visibility: 0.001");
-  PushTensors(&runner, MakeSimCCTensor(kXBins, 0, 0.0f),
-              MakeSimCCTensor(kYBins, 0, 0.0f));
-
-  MP_ASSERT_OK(runner.Run());
-
-  const auto& outputs = runner.Outputs().Tag("NORM_LANDMARKS").packets;
-  EXPECT_EQ(outputs.size(), 0u);
-}
-
-TEST(TensorsToSimCCLandmarksCalculatorTest, MinAvgVisibilityOptionRespected) {
-  // Default is 0.0 (always emit); an explicit threshold suppresses frames
-  // whose average score falls below it.
-  auto runner = MakeRunner("min_avg_visibility: 1.0");
-  PushTensors(&runner, MakeSimCCTensor(kXBins, 0, 0.0f),
-              MakeSimCCTensor(kYBins, 0, 0.0f));
-
-  MP_ASSERT_OK(runner.Run());
-
-  const auto& outputs = runner.Outputs().Tag("NORM_LANDMARKS").packets;
-  EXPECT_EQ(outputs.size(), 0u);
-}
-
-TEST(TensorsToSimCCLandmarksCalculatorTest, VisibilityCombinesAxisScores) {
-  // Peak logit 0 -> softmax over `bins` equal values gives score 1/bins on
-  // each axis; combined = 1/(x_bins * y_bins).
-  auto runner = MakeRunner("min_avg_visibility: 0.0");
+TEST(TensorsToSimCCLandmarksCalculatorTest, AlwaysEmitsEvenOnUniformLogits) {
+  // min_avg_visibility is deprecated/inert; tracking-loss hysteresis lives
+  // downstream in LandmarksHoldCalculator, so low-confidence frames still emit
+  // with low visibility scores.
+  auto runner = MakeRunner("min_avg_visibility: 0.5");
   PushTensors(&runner, MakeSimCCTensor(kXBins, 0, 0.0f),
               MakeSimCCTensor(kYBins, 0, 0.0f));
 
@@ -202,8 +177,53 @@ TEST(TensorsToSimCCLandmarksCalculatorTest, VisibilityCombinesAxisScores) {
   ASSERT_EQ(outputs.size(), 1u);
   const auto& landmarks =
       outputs[0].Get<mediapipe::NormalizedLandmarkList>();
-  const float expected = 1.0f / (static_cast<float>(kXBins) * kYBins);
-  EXPECT_NEAR(landmarks.landmark(0).visibility(), expected, expected * 0.01f);
+  EXPECT_LT(landmarks.landmark(0).visibility(), 0.05f);
+}
+
+TEST(TensorsToSimCCLandmarksCalculatorTest, VisibilityUsesMinAxisWindowMass) {
+  // With all logits 0 and argmax=0, the default window [0..5] covers 6 bins:
+  // conf_x = 6 / 384, conf_y = 6 / 512 -> min(conf_x, conf_y) = 6 / 512.
+  auto runner = MakeRunner("confidence_window_radius: 5");
+  PushTensors(&runner, MakeSimCCTensor(kXBins, 0, 0.0f),
+              MakeSimCCTensor(kYBins, 0, 0.0f));
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& outputs = runner.Outputs().Tag("NORM_LANDMARKS").packets;
+  ASSERT_EQ(outputs.size(), 1u);
+  const auto& landmarks =
+      outputs[0].Get<mediapipe::NormalizedLandmarkList>();
+  const float expected = 6.0f / static_cast<float>(kYBins);
+  EXPECT_NEAR(landmarks.landmark(0).visibility(), expected, expected * 1e-4f);
+}
+
+TEST(TensorsToSimCCLandmarksCalculatorTest, SoftmaxTemperatureScalesLogits) {
+  // Models trained with KLDiscretLoss(beta=10.0) emit ~0.8 peak logits.
+  // At temperature=1.0 visibility is ~0.025; at temperature=10.0 it is > 0.4.
+  auto runner_t1 = MakeRunner("softmax_temperature: 1.0");
+  PushTensors(&runner_t1, MakeSimCCTensor(kXBins, 100, 0.8f),
+              MakeSimCCTensor(kYBins, 200, 0.8f));
+  MP_ASSERT_OK(runner_t1.Run());
+  const float vis_t1 = runner_t1.Outputs()
+                           .Tag("NORM_LANDMARKS")
+                           .packets[0]
+                           .Get<mediapipe::NormalizedLandmarkList>()
+                           .landmark(0)
+                           .visibility();
+
+  auto runner_t10 = MakeRunner("softmax_temperature: 10.0");
+  PushTensors(&runner_t10, MakeSimCCTensor(kXBins, 100, 0.8f),
+              MakeSimCCTensor(kYBins, 200, 0.8f));
+  MP_ASSERT_OK(runner_t10.Run());
+  const float vis_t10 = runner_t10.Outputs()
+                            .Tag("NORM_LANDMARKS")
+                            .packets[0]
+                            .Get<mediapipe::NormalizedLandmarkList>()
+                            .landmark(0)
+                            .visibility();
+
+  EXPECT_LT(vis_t1, 0.05f);
+  EXPECT_GT(vis_t10, 0.4f);
 }
 
 }  // namespace

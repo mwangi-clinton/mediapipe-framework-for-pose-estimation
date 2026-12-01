@@ -166,5 +166,37 @@ TEST(LandmarksHoldCalculatorTest, ReEntersTrackingAfterDropout) {
       0.8f);
 }
 
+TEST(LandmarksHoldCalculatorTest, TopKAllowsHalfBodyWhileRejectingBackground) {
+  auto runner = MakeRunner("top_k_keypoints: 8 enter_threshold: 0.4");
+
+  // 9 upper-body keypoints confident (0.6), 8 lower-body keypoints occluded (0.0).
+  // All-17 avg would be 0.318 < 0.4, whereas top-8 avg is 0.6 >= 0.4.
+  auto half_body = std::make_unique<mediapipe::NormalizedLandmarkList>();
+  for (int i = 0; i < 17; ++i) {
+    auto* lm = half_body->add_landmark();
+    lm->set_x(0.5f);
+    lm->set_y(0.5f);
+    lm->set_visibility(i < 9 ? 0.6f : 0.0f);
+  }
+  runner.MutableInputs()->Tag("NORM_LANDMARKS").packets.push_back(
+      mediapipe::Adopt(half_body.release()).At(mediapipe::Timestamp(1)));
+  PushTick(&runner, 1);
+
+  // Pure noise across all 17 keypoints (0.1 < 0.4): should drop when resetting.
+  PushLandmarks(&runner, /*visibility=*/0.1f, /*timestamp=*/2);
+  PushTick(&runner, 2);
+
+  MP_ASSERT_OK(runner.Run());
+
+  const auto& outputs = runner.Outputs().Tag("NORM_LANDMARKS").packets;
+  // ts 1 passes immediately (top-8 avg 0.6 >= 0.4); ts 2 holds ts 1.
+  ASSERT_EQ(outputs.size(), 2u);
+  EXPECT_EQ(outputs[0].Timestamp(), mediapipe::Timestamp(1));
+  EXPECT_FLOAT_EQ(
+      outputs[0].Get<mediapipe::NormalizedLandmarkList>().landmark(0)
+          .visibility(),
+      0.6f);
+}
+
 }  // namespace
 }  // namespace dsail

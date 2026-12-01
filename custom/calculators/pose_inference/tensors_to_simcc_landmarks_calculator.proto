@@ -53,4 +53,10 @@ message TensorsToSimCCLandmarksCalculatorOptions {
   // Radius (in SimCC bins) of the window around the argmax whose softmax
   // probability mass forms the per-axis confidence. Default: 5.
   optional int32 confidence_window_radius = 6 [default = 5];
+
+  // Logit scale (inverse temperature / KLDiscretLoss beta) applied inside
+  // softmax when computing per-keypoint confidence. Models trained with
+  // KLDiscretLoss(beta=10.0) produce raw logits ~10x smaller than beta=1.0
+  // models; set softmax_temperature: 10.0 for those models. Default: 1.0.
+  optional float softmax_temperature = 7 [default = 1.0];
 }

@@ -17,13 +17,32 @@ bazel-*
 *.dylib
 *.out
 
-# MediaPipe / TensorFlow model artifacts (large files — use Git LFS or DVC)
+# MediaPipe / TensorFlow model artifacts & weights (keep only .gitkeep; distribute via GitHub Releases)
 *.tflite
 *.pb
 *.onnx
 *.pth
 *.pt
 *.h5
+*.ckpt
+*.safetensors
+models/tflite/
+models/weights/*
+!models/weights/.gitkeep
+applications/web/**/models/
+
+# Compiled WebAssembly, staged SDK dist, and generated web artifacts (distribute via GitHub Releases)
+*.wasm
+applications/web/**/dist/
+applications/web/human_pose/rtmcc/pose_estimation_rtmcc.js
+applications/web/human_pose/rtmcc/pose_estimation_rtmcc.pbtxt
+applications/web/human_pose/heatmap/pose_estimation_heatmap.js
+applications/web/human_pose/heatmap/pose_estimation_heatmap.pbtxt
+
+# Large demo media
+*.mp4
+*.avi
+*.mov
 
 # Editor / IDE
 .vscode/
@@ -41,10 +60,18 @@ experiments/runs/
 experiments/outputs/
 experiments/wandb/
 
-
-#Notes
+# Notes
 notes.md
 
-#Temporary files
+# Temporary files, release archives, and mobile binaries
 tmp_wasm/
 *.zip
+*.tar.gz
+*.tgz
+*.apk
+*.aar
+release_bundle/*
+!release_bundle/golfpose/
+!release_bundle/golfpose/.gitkeep
+!release_bundle/rtmcc_pose/
+!release_bundle/rtmcc_pose/.gitkeep

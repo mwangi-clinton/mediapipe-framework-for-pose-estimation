@@ -1,61 +1,36 @@
-
-# MediaPipe graph: This is a custom graph that performs fast top-down human pose estimation with a custom
-# SimCC/RTMCC-style TFLite model (efficientnet_rtmcc_pose_f32.tflite).
+# MediaPipe graph: Desktop top-down human pose estimation (SimCC/RTMCC)
+# using CAKD CustomSmallCNN RTMCC FP32 + periodic keyframe person detection.
 #
 # Pipeline:
-#   1. FlowLimiterCalculator bounds latency to one frame in flight.
-#   2. Person detection + tracking:
-#      - First frame (or whenever tracking is lost): the PersonDetectionCpu
-#        subgraph (custom/graphs/human_pose/top_down/subgraph/
-#        person_detection_cpu.pbtxt) detects the person; the best detection is
-#        converted to an upright, full-body ROI (AlignmentPointsRectsCalculator
-#        on the BlazePose hip/scale keypoints, expanded 1.25x).
-#      - Subsequent frames: the previous frame's landmarks are converted back
-#        into an ROI (landmarks -> detection -> aligned rect, expanded 1.25x)
-#        and fed around via PreviousLoopbackCalculator, so the detector is
-#        skipped. If the landmark decoder's average keypoint score drops below
-#        its `min_avg_visibility` threshold it emits nothing, the loopback ROI
-#        goes absent, and the detector automatically re-runs.
-#   3. The ROI is cropped to a 192x256 tensor (ImageToTensorCalculator) and run
-#      through the SimCC pose model (InferenceCalculator, XNNPack).
-#   4. TensorsToSimCCLandmarksCalculator decodes pred_x/pred_y into 17 COCO
-#      keypoints normalized to the model-input crop.
-#   5. LandmarkProjectionCalculator maps the crop-normalized landmarks back to
-#      full-image normalized coordinates using the same NORM_RECT.
-#   6. PoseRendererCalculator draws the skeleton onto the frame.
+#   1. FlowLimiterCalculator bounds latency (max_in_flight: 2).
+#   2. PeriodicDetectionTriggerCalculator + GateCalculator + RoiReconcileCalculator:
+#      - Frame 0, tracking loss, and every `redetect_interval_frames` (15)
+#        frames: runs PersonDetectionCpu (pose_detection.tflite).
+#      - If no person is detected on a detection frame, RoiReconcileCalculator
+#        emits nothing so pose InferenceCalculator is skipped completely.
+#      - Intermediate tracked frames skip the detector and reuse the smoothed
+#        ROI derived from raw_pose_landmarks via PreviousLoopbackCalculator.
+#   3. ImageToTensorCalculator crops the 192x256 ROI in [0.0, 1.0] RGB
+#      (ImageNet mean/std normalization is baked into the CAKD TFLite model).
+#   4. InferenceCalculator runs SimCC/RTMCC inference (auto XNNPACK threads via
+#      --xnnpack_default_num_threads, configured smartly from CPU core count).
+#   5. TensorsToSimCCLandmarksCalculator decodes pred_x/pred_y directly (no
+#      heatmap decoding) -> LandmarkProjectionCalculator -> LandmarksHold ->
+#      VisibilitySmoothing -> LandmarksSmoothing (One-Euro) -> PoseRenderer.
 #
-# Contract (matches custom/graphs/human_pose/top_down/pose_estimation.pbtxt):
-#   input_stream:  "IMAGE:input_video"          (ImageFrame, SRGB)
-#   output_stream: "IMAGE:output_video"         (ImageFrame with skeleton)
-#   output_stream: "POSE_LANDMARKS:pose_landmarks"
-#
-# NOTE: unlike the old heatmap pipeline, POSE_LANDMARKS here carries a single
-# mediapipe::NormalizedLandmarkList (x/y normalized to the full image),
-# NOT a std::vector<mediapipe::LandmarkList> in pixel coordinates. Consumers
-# polling the old type must be adjusted.
-#
-# Models (relative to the bazel working directory, as in the other custom
-# graphs):
-#   ../models/tflite/pose_detection.tflite            (person detector — NOT
-#                                                      in the repo yet, see the
-#                                                      subgraph file)
-#   ../models/tflite/efficientnet_rtmcc_pose_f32.tflite (pose, f32)
-#   The fp16 variant ../models/tflite/efficientnet_rtmcc_fp16.tflite can be
-#   swapped into the pose InferenceCalculator below; on GPU builds use
-#   `delegate { gpu {} }` instead of xnnpack.
+# Contract:
+#   input_stream:  "IMAGE:input_video"           (ImageFrame, SRGB)
+#   output_stream: "IMAGE:output_video"          (ImageFrame with skeleton)
+#   output_stream: "POSE_LANDMARKS:pose_landmarks" (NormalizedLandmarkList)
 
 input_stream: "IMAGE:input_video"
 
 output_stream: "IMAGE:output_video"
 output_stream: "POSE_LANDMARKS:pose_landmarks"
 
-
 node {
   calculator: "FlowLimiterCalculator"
   input_stream: "input_video"
-  # Admit a new frame only once the previous one has been fully rendered,
-  # matching MediaPipe's pose_tracking graphs. This bounds end-to-end
-  # latency to one frame and drops frames instead of queueing them.
   input_stream: "FINISHED:output_video"
   input_stream_info: {
     tag_index: "FINISHED"
@@ -64,7 +39,7 @@ node {
   output_stream: "throttled_input_video"
   options: {
     [mediapipe.FlowLimiterCalculatorOptions.ext] {
-      max_in_flight: 1
+      max_in_flight: 2
       max_in_queue: 1
     }
   }
@@ -76,14 +51,11 @@ node {
   output_stream: "SIZE:image_size"
 }
 
-# ── Tracking: ROI from the previous frame's landmarks ───────────────────────
-# Caches the ROI computed from the previous frame's landmarks and re-emits it
-# with the current frame's timestamp. On the very first frame a timestamp
-# bound update jump-starts the feedback loop (no packet -> detector runs).
+# ── Tracking: ROI from the previous frame's raw landmarks ───────────────────
 node {
   calculator: "PreviousLoopbackCalculator"
   input_stream: "MAIN:throttled_input_video"
-  input_stream: "LOOP:pose_rect_from_landmarks"
+  input_stream: "LOOP:smoothed_pose_rect_from_landmarks"
   input_stream_info: {
     tag_index: "LOOP"
     back_edge: true
@@ -91,37 +63,38 @@ node {
   output_stream: "PREV_LOOP:prev_pose_rect_from_landmarks"
 }
 
-# Whether a previous-frame ROI exists (i.e. tracking is alive).
+# Triggers person detection on frame 0, on tracking loss, and periodically
+# every 15 frames to eliminate ROI drift, crop collapse, and background lock.
 node {
-  calculator: "PacketPresenceCalculator"
-  input_stream: "PACKET:prev_pose_rect_from_landmarks"
-  output_stream: "PRESENCE:prev_pose_rect_from_landmarks_is_present"
-}
-
-# Passes the frame through to person detection only when there is no
-# previous-frame ROI (first frame or tracking lost).
-node {
-  calculator: "GateCalculator"
-  input_stream: "throttled_input_video"
-  input_stream: "image_size"
-  input_stream: "DISALLOW:prev_pose_rect_from_landmarks_is_present"
-  output_stream: "image_for_pose_detection"
-  output_stream: "image_size_for_pose_detection"
+  calculator: "PeriodicDetectionTriggerCalculator"
+  input_stream: "NORM_RECT:prev_pose_rect_from_landmarks"
+  input_stream: "TICK:image_size"
+  output_stream: "ALLOW_DETECTION:allow_detection"
   options: {
-    [mediapipe.GateCalculatorOptions.ext] {
-      empty_packets_as_allow: true
+    [dsail.PeriodicDetectionTriggerCalculatorOptions.ext] {
+      redetect_interval_frames: 15
     }
   }
 }
 
-#Person detection (only on frames where tracking is not alive)
+# Passes the frame to person detection only when allow_detection is true.
+node {
+  calculator: "GateCalculator"
+  input_stream: "throttled_input_video"
+  input_stream: "image_size"
+  input_stream: "ALLOW:allow_detection"
+  output_stream: "image_for_pose_detection"
+  output_stream: "image_size_for_pose_detection"
+}
+
+# Person detection (runs on frame 0, tracking loss, and periodic keyframes).
 node {
   calculator: "PersonDetectionCpu"
   input_stream: "IMAGE:image_for_pose_detection"
   output_stream: "DETECTIONS:pose_detections"
 }
 
-# Keeps only the best (first) detection — single-person top-down pipeline.
+# Keeps only the first detection — single-person top-down pipeline.
 node {
   calculator: "SplitDetectionVectorCalculator"
   input_stream: "pose_detections"
@@ -134,8 +107,6 @@ node {
   }
 }
 
-# Converts the pose detection into an upright full-body ROI using the
-# detector's mid-hip (keypoint 0) and size/rotation (keypoint 1) points.
 node {
   calculator: "AlignmentPointsRectsCalculator"
   input_stream: "DETECTION:pose_detection"
@@ -150,11 +121,6 @@ node {
   }
 }
 
-# Expands the detection ROI by the margin used around the person crop.
-# NOTE: the ROI keeps its aspect ratio here; ImageToTensorCalculator below
-# stretches it to 192x256. Person ROIs are naturally tall, so the distortion
-# is small; if keypoints appear systematically squeezed, enforce the 3:4
-# model aspect ratio in the ROI instead.
 node {
   calculator: "MMPoseRoiCalculator"
   input_stream: "NORM_RECT:raw_pose_rect_from_detection"
@@ -162,22 +128,24 @@ node {
   output_stream: "NORM_RECT:pose_rect_from_detection"
 }
 
-# Selects the ROI from tracking when available, otherwise from detection.
+# Arbitrates between detector ROI and previous-frame ROI. If the detector ran
+# and saw no person, emits nothing so pose inference is skipped immediately.
 node {
-  calculator: "MergeCalculator"
-  input_stream: "pose_rect_from_detection"
-  input_stream: "prev_pose_rect_from_landmarks"
-  output_stream: "pose_rect"
+  calculator: "RoiReconcileCalculator"
+  input_stream: "DETECTION_RECT:pose_rect_from_detection"
+  input_stream: "DETECTION_RAN:allow_detection"
+  input_stream: "PREV_RECT:prev_pose_rect_from_landmarks"
+  output_stream: "NORM_RECT:pose_rect"
+  options: {
+    [dsail.RoiReconcileCalculatorOptions.ext] {
+      min_iou_threshold: 0.25
+    }
+  }
 }
 
 # ── Per-person SimCC pose inference ──────────────────────────────────────────
-# Crops the ROI and converts to a 192x256 float tensor in [0, 1].
-# NOTE on normalization: the previous UDP pipeline
-# (custom/calculators/pose/udp_preprocessing_calculator.cc) also
-# scales pixels to [0, 1], so we match that convention here. MMPose/RTMPose
-# models are typically trained with mean/std normalization, which
-# ImageToTensorCalculator cannot express exactly (it supports only a linear
-# range); if accuracy looks off, verify the model's expected preprocessing.
+# Crops the ROI to a 192x256 RGB float tensor in [0.0, 1.0]. ImageNet mean/std
+# normalization is baked into the CAKD TFLite model.
 node {
   calculator: "ImageToTensorCalculator"
   input_stream: "IMAGE:throttled_input_video"
@@ -189,8 +157,8 @@ node {
       output_tensor_height: 256
       keep_aspect_ratio: true
       output_tensor_float_range {
-        min: -2.0
-        max: 2.5
+        min: 0.0
+        max: 1.0
       }
       border_mode: BORDER_ZERO
       gpu_origin: TOP_LEFT
@@ -198,32 +166,27 @@ node {
   }
 }
 
-# Runs the SimCC/RTMCC pose model. Outputs: pred_x [1, 17, 384] and
-# pred_y [1, 17, 512].
-# The fp16 variant (../models/tflite/efficientnet_rtmcc_fp16.tflite) can be
-# swapped in here; on GPU builds use `delegate { gpu {} }`.
+# Runs the CAKD CustomSmallCNN SimCC/RTMCC FP32 pose model.
+# Outputs: pred_x [1, 17, 384] and pred_y [1, 17, 512].
+# Higher-accuracy drop-in:
+#   ../models/weights/cakd_nokd_custom_cnn_medium_rtmcc_256x192_fp32.tflite
+# Leaving num_threads unset delegates thread count to --xnnpack_default_num_threads.
 node {
   calculator: "InferenceCalculator"
   input_stream: "TENSORS:input_tensors"
   output_stream: "TENSORS:simcc_tensors"
   options: {
     [mediapipe.InferenceCalculatorOptions.ext] {
-      model_path: "../models/tflite/efficientnet_rtmcc_pose_f32.tflite"
+      model_path: "../models/weights/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite"
       delegate {
-        xnnpack {
-          # Explicit thread count: the auto heuristic often under-utilizes the
-          # 8-core target CPU; 4 threads keeps headroom for the rest of the
-          # graph (rendering, rect calculators) running in parallel.
-          num_threads: 4
-        }
+        xnnpack {}
       }
     }
   }
 }
 
-# Decodes the SimCC tensors into 17 COCO keypoints normalized to the 192x256
-# model-input crop. Emits nothing when the average keypoint score is below
-# min_avg_visibility, which makes tracking fall back to detection.
+# Decodes SimCC pred_x/pred_y directly into 17 COCO keypoints normalized to
+# the 192x256 crop (no heatmap decoding).
 node {
   calculator: "TensorsToSimCCLandmarksCalculator"
   input_stream: "TENSORS:simcc_tensors"
@@ -235,12 +198,12 @@ node {
       input_width: 192
       input_height: 256
       confidence_window_radius: 5
+      # CAKD CustomCNN RTMCC models were trained with KLDiscretLoss(beta=10.0).
+      softmax_temperature: 10.0
     }
   }
 }
 
-# Projects the crop-normalized landmarks back to full-image normalized
-# coordinates using the same ROI the crop was taken from.
 node {
   calculator: "LandmarkProjectionCalculator"
   input_stream: "NORM_LANDMARKS:crop_pose_landmarks"
@@ -249,8 +212,36 @@ node {
   output_stream: "NORM_LANDMARKS:raw_pose_landmarks"
 }
 
-# Holds the last confident landmarks for a few frames if tracking drops out,
-# preventing instantaneous drops and violent flickering.
+# ── Tracking ROI branch (unsmoothed, non-held landmarks -> fast RectSmoothing)
+node {
+  calculator: "MMPoseRoiCalculator"
+  input_stream: "NORM_LANDMARKS:raw_pose_landmarks"
+  input_stream: "IMAGE_SIZE:image_size"
+  output_stream: "NORM_RECT:pose_rect_from_landmarks"
+  options: {
+    [dsail.MMPoseRoiCalculatorOptions.ext] {
+      min_valid_keypoints: 4
+      min_box_norm_size: 0.05
+    }
+  }
+}
+
+node {
+  calculator: "RectSmoothingCalculator"
+  input_stream: "NORM_RECT:pose_rect_from_landmarks"
+  output_stream: "NORM_RECT:smoothed_pose_rect_from_landmarks"
+  options: {
+    [mediapipe.LandmarksSmoothingCalculatorOptions.ext] {
+      one_euro_filter {
+        min_cutoff: 1.0
+        beta: 20.0
+        derivate_cutoff: 1.0
+      }
+    }
+  }
+}
+
+# ── Display smoothing branch (top_k=8 handles half-body framing cleanly) ─────
 node {
   calculator: "LandmarksHoldCalculator"
   input_stream: "NORM_LANDMARKS:raw_pose_landmarks"
@@ -258,14 +249,14 @@ node {
   output_stream: "NORM_LANDMARKS:held_pose_landmarks"
   options: {
     [dsail.LandmarksHoldCalculatorOptions.ext] {
-      max_hold_frames: 4
-      enter_threshold: 0.3
-      exit_threshold: 0.15
+      max_hold_frames: 3
+      enter_threshold: 0.25
+      exit_threshold: 0.12
+      top_k_keypoints: 8
     }
   }
 }
 
-# Smoothes the visibility scores (so we can fade keypoints instead of binary).
 node {
   calculator: "VisibilitySmoothingCalculator"
   input_stream: "NORM_LANDMARKS:held_pose_landmarks"
@@ -273,13 +264,12 @@ node {
   options: {
     [mediapipe.VisibilitySmoothingCalculatorOptions.ext] {
       low_pass_filter {
-        alpha: 0.1
+        alpha: 0.15
       }
     }
   }
 }
 
-# Temporally filters the landmarks to reduce jitter (flickering).
 node {
   calculator: "LandmarksSmoothingCalculator"
   input_stream: "NORM_LANDMARKS:vis_smoothed_pose_landmarks"
@@ -297,17 +287,7 @@ node {
   }
 }
 
-# Tracking: ROI from the current frame's landmarks (for the next frame)
-# Computes the tight bounding box of confident keypoints, pads by 1.25, and
-# enforces a 3:4 aspect ratio matching MMPose.
-node {
-  calculator: "MMPoseRoiCalculator"
-  input_stream: "NORM_LANDMARKS:pose_landmarks"
-  input_stream: "IMAGE_SIZE:image_size"
-  output_stream: "NORM_RECT:pose_rect_from_landmarks"
-}
-
-# Rendering 
+# ── Rendering ────────────────────────────────────────────────────────────────
 node {
   calculator: "PoseRendererCalculator"
   input_stream: "IMAGE:throttled_input_video"

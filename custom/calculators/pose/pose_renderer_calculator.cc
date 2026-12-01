@@ -53,23 +53,24 @@ constexpr std::pair<int, int> kClubConnections[] = {
     {0, 1}, {1, 2}, {2, 3}, {3, 4},
 };
 constexpr int kNumClubConnections = sizeof(kClubConnections) / sizeof(kClubConnections[0]);
-const cv::Scalar kClubBoneColor(0, 240, 255);     // Bright yellow-cyan
-const cv::Scalar kClubKeypointColor(0, 255, 255); // Cyan
+const cv::Scalar kClubBoneColor(0, 240, 255, 255);     // Bright yellow-cyan
+const cv::Scalar kClubKeypointColor(0, 255, 255, 255); // Cyan
 
-// Bone colors in the frame's channel order (SRGB). One per connection above.
+// Bone colors in the frame's channel order (SRGB / SRGBA). Alpha=255 ensures
+// opaque rendering on 4-channel SRGBA frames (e.g., Android GpuBufferToImageFrame).
 const cv::Scalar kBoneColors[] = {
     // Face.
-    cv::Scalar(255, 170, 0), cv::Scalar(255, 170, 0),
-    cv::Scalar(255, 170, 0), cv::Scalar(255, 170, 0),
+    cv::Scalar(255, 170, 0, 255), cv::Scalar(255, 170, 0, 255),
+    cv::Scalar(255, 170, 0, 255), cv::Scalar(255, 170, 0, 255),
     // Arms.
-    cv::Scalar(0, 200, 255), cv::Scalar(0, 200, 255),
-    cv::Scalar(255, 100, 200), cv::Scalar(255, 100, 200),
+    cv::Scalar(0, 200, 255, 255), cv::Scalar(0, 200, 255, 255),
+    cv::Scalar(255, 100, 200, 255), cv::Scalar(255, 100, 200, 255),
     // Torso.
-    cv::Scalar(80, 220, 60), cv::Scalar(80, 220, 60),
-    cv::Scalar(80, 220, 60), cv::Scalar(80, 220, 60),
+    cv::Scalar(80, 220, 60, 255), cv::Scalar(80, 220, 60, 255),
+    cv::Scalar(80, 220, 60, 255), cv::Scalar(80, 220, 60, 255),
     // Legs.
-    cv::Scalar(255, 80, 80), cv::Scalar(255, 80, 80),
-    cv::Scalar(160, 80, 255), cv::Scalar(160, 80, 255),
+    cv::Scalar(255, 80, 80, 255), cv::Scalar(255, 80, 80, 255),
+    cv::Scalar(160, 80, 255, 255), cv::Scalar(160, 80, 255, 255),
 };
 
 constexpr int kNumBoneColors = sizeof(kBoneColors) / sizeof(kBoneColors[0]);
@@ -122,6 +123,10 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
 
     auto draw_circle_alpha = [&](const cv::Point& pt, int radius, const cv::Scalar& color, float alpha) {
       if (alpha <= 0.01f) return;
+      if (alpha >= 0.85f) {
+        cv::circle(dst_mat, pt, radius, color, -1, cv::LINE_AA);
+        return;
+      }
       int r = radius + 2; // padding for anti-aliasing
       int x1 = std::max(0, pt.x - r);
       int y1 = std::max(0, pt.y - r);
@@ -129,13 +134,17 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
       int y2 = std::min(dst_mat.rows, pt.y + r + 1);
       if (x1 >= x2 || y1 >= y2) return;
       cv::Rect roi(x1, y1, x2 - x1, y2 - y1);
-      cv::Mat overlay = dst_mat(roi).clone();
-      cv::circle(overlay, cv::Point(pt.x - x1, pt.y - y1), radius, color, -1, cv::LINE_AA);
-      cv::addWeighted(overlay, alpha, dst_mat(roi), 1.0f - alpha, 0.0, dst_mat(roi));
+      dst_mat(roi).copyTo(overlay_scratch_);
+      cv::circle(overlay_scratch_, cv::Point(pt.x - x1, pt.y - y1), radius, color, -1, cv::LINE_AA);
+      cv::addWeighted(overlay_scratch_, alpha, dst_mat(roi), 1.0f - alpha, 0.0, dst_mat(roi));
     };
 
     auto draw_line_alpha = [&](const cv::Point& p1, const cv::Point& p2, const cv::Scalar& color, int thickness, float alpha) {
       if (alpha <= 0.01f) return;
+      if (alpha >= 0.85f) {
+        cv::line(dst_mat, p1, p2, color, thickness, cv::LINE_AA);
+        return;
+      }
       int pad = thickness + 2;
       int x1 = std::max(0, std::min(p1.x, p2.x) - pad);
       int y1 = std::max(0, std::min(p1.y, p2.y) - pad);
@@ -143,9 +152,9 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
       int y2 = std::min(dst_mat.rows, std::max(p1.y, p2.y) + pad + 1);
       if (x1 >= x2 || y1 >= y2) return;
       cv::Rect roi(x1, y1, x2 - x1, y2 - y1);
-      cv::Mat overlay = dst_mat(roi).clone();
-      cv::line(overlay, cv::Point(p1.x - x1, p1.y - y1), cv::Point(p2.x - x1, p2.y - y1), color, thickness, cv::LINE_AA);
-      cv::addWeighted(overlay, alpha, dst_mat(roi), 1.0f - alpha, 0.0, dst_mat(roi));
+      dst_mat(roi).copyTo(overlay_scratch_);
+      cv::line(overlay_scratch_, cv::Point(p1.x - x1, p1.y - y1), cv::Point(p2.x - x1, p2.y - y1), color, thickness, cv::LINE_AA);
+      cv::addWeighted(overlay_scratch_, alpha, dst_mat(roi), 1.0f - alpha, 0.0, dst_mat(roi));
     };
 
     auto draw_skeleton = [&](int num_landmarks, auto point_of) {
@@ -164,7 +173,7 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
           cv::Point pt;
           float alpha;
           if (!point_of(i, &pt, &alpha)) continue;
-          draw_circle_alpha(pt, kKeypointRadius + 2, cv::Scalar(0, 0, 0), alpha);
+          draw_circle_alpha(pt, kKeypointRadius + 2, cv::Scalar(0, 0, 0, 255), alpha);
           draw_circle_alpha(pt, kKeypointRadius + 1, kClubKeypointColor, alpha);
         }
       } else {
@@ -182,8 +191,8 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
           cv::Point pt;
           float alpha;
           if (!point_of(i, &pt, &alpha)) continue;
-          draw_circle_alpha(pt, kKeypointRadius + 1, cv::Scalar(0, 0, 0), alpha);
-          draw_circle_alpha(pt, kKeypointRadius, cv::Scalar(0, 255, 0), alpha);
+          draw_circle_alpha(pt, kKeypointRadius + 1, cv::Scalar(0, 0, 0, 255), alpha);
+          draw_circle_alpha(pt, kKeypointRadius, cv::Scalar(0, 255, 0, 255), alpha);
         }
       }
     };
@@ -252,6 +261,9 @@ class PoseRendererCalculator : public mediapipe::CalculatorBase {
     cc->Outputs().Tag("IMAGE").Add(output_frame.release(), cc->InputTimestamp());
     return absl::OkStatus();
   }
+
+ private:
+  cv::Mat overlay_scratch_;
 };
 
 REGISTER_CALCULATOR(PoseRendererCalculator);

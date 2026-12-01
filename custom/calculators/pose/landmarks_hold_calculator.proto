@@ -43,4 +43,9 @@ message LandmarksHoldCalculatorOptions {
   // while tracking is alive (hysteresis; must be <= enter_threshold).
   // Default: 0.15.
   optional float exit_threshold = 3 [default = 0.15];
+
+  // If > 0, averages only the top-K highest-visibility keypoints instead of all
+  // keypoints. Prevents partial-body crops (e.g., upper body only) from
+  // falsely dropping below exit_threshold. Default: 0 (all keypoints).
+  optional int32 top_k_keypoints = 4 [default = 0];
 }

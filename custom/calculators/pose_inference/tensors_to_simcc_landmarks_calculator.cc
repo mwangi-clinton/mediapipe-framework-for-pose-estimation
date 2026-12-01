@@ -44,25 +44,26 @@ constexpr char kNormLandmarksTag[] = "NORM_LANDMARKS";
 // by exp(old_max - new_max), so no overflow and no second full pass. The
 // window mass is then summed over the few window bins only.
 int ArgmaxWithWindowMass(const float* data, int length, int window_radius,
-                         float* score) {
+                         float softmax_temperature, float* score) {
   int argmax = 0;
   float max_val = data[0];
-  float sum_exp = 1.0f;  // exp(data[0] - max_val) == 1
+  float sum_exp = 1.0f;  // exp((data[0] - max_val) * beta) == 1
   for (int i = 1; i < length; ++i) {
     const float v = data[i];
     if (v > max_val) {
-      sum_exp = sum_exp * std::exp(max_val - v) + 1.0f;
+      sum_exp =
+          sum_exp * std::exp((max_val - v) * softmax_temperature) + 1.0f;
       max_val = v;
       argmax = i;
     } else {
-      sum_exp += std::exp(v - max_val);
+      sum_exp += std::exp((v - max_val) * softmax_temperature);
     }
   }
   const int lo = std::max(0, argmax - window_radius);
   const int hi = std::min(length - 1, argmax + window_radius);
   float window_exp = 0.0f;
   for (int i = lo; i <= hi; ++i) {
-    window_exp += std::exp(data[i] - max_val);
+    window_exp += std::exp((data[i] - max_val) * softmax_temperature);
   }
   *score = window_exp / sum_exp;
   return argmax;
@@ -95,13 +96,18 @@ absl::Status TensorsToSimCCLandmarksCalculator::Open(
   if (options.has_confidence_window_radius()) {
     window_radius_ = options.confidence_window_radius();
   }
+  if (options.has_softmax_temperature()) {
+    softmax_temperature_ = options.softmax_temperature();
+  }
   RET_CHECK_GT(window_radius_, 0);
+  RET_CHECK_GT(softmax_temperature_, 0.0f);
 
   ABSL_LOG(INFO) << "TensorsToSimCCLandmarksCalculator::Open — "
                  << "num_keypoints=" << num_keypoints_
                  << " simcc_split_ratio=" << simcc_split_ratio_
                  << " input_size=(" << input_width_ << "x" << input_height_
-                 << ") confidence_window_radius=" << window_radius_;
+                 << ") confidence_window_radius=" << window_radius_
+                 << " softmax_temperature=" << softmax_temperature_;
   return absl::OkStatus();
 }
 
@@ -180,10 +186,12 @@ absl::Status TensorsToSimCCLandmarksCalculator::Process(
   float score_sum = 0.0f;
   for (int k = 0; k < K; ++k) {
     float conf_x, conf_y;
-    const int x_argmax = ArgmaxWithWindowMass(x_data + k * x_bins, x_bins,
-                                              window_radius_, &conf_x);
-    const int y_argmax = ArgmaxWithWindowMass(y_data + k * y_bins, y_bins,
-                                              window_radius_, &conf_y);
+    const int x_argmax = ArgmaxWithWindowMass(
+        x_data + k * x_bins, x_bins, window_radius_, softmax_temperature_,
+        &conf_x);
+    const int y_argmax = ArgmaxWithWindowMass(
+        y_data + k * y_bins, y_bins, window_radius_, softmax_temperature_,
+        &conf_y);
 
     const float x_px = x_argmax / simcc_split_ratio_;
     const float y_px = y_argmax / simcc_split_ratio_;

@@ -101,6 +101,7 @@ class TensorsToSimCCLandmarksCalculator : public mediapipe::CalculatorBase {
   int input_width_ = 192;
   int input_height_ = 256;
   int window_radius_ = 5;  // Bins either side of the argmax for confidence.
+  float softmax_temperature_ = 1.0f;
 };
 
 }  // namespace dsail
