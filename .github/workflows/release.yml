@@ -19,11 +19,11 @@ permissions:
   contents: write
 
 env:
-  BAZEL_VERSION: '7.7.0'
+  USE_BAZEL_VERSION: '7.7.0'
 
 jobs:
   build-linux-and-wasm:
-    name: Linux Desktop & WebAssembly (WASM)
+    name: Linux x86_64 Desktop & WebAssembly (WASM)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository + submodule
@@ -31,15 +31,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup Bazelisk
-        uses: bazel-contrib/setup-bazelisk@v3
+      - name: Install Bazelisk
+        run: |
+          sudo curl -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64" -o /usr/local/bin/bazel
+          sudo chmod +x /usr/local/bin/bazel
 
-      - name: Cache Bazel repository & disk cache
+      - name: Cache Bazelisk & repository cache
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cache/bazel
             ~/.cache/bazelisk
+            ~/.cache/bazel-repo
           key: bazel-linux-wasm-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
           restore-keys: |
             bazel-linux-wasm-
@@ -52,12 +54,10 @@ jobs:
             sudo ln -s /usr/include/opencv4/opencv2 /usr/include/opencv2
           fi
 
-      - name: Build Linux desktop pose_estimation_app
+      - name: Build Linux x86_64 desktop pose_estimation_app
         run: |
           cd mediapipe
-          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt \
-            --define=MEDIAPIPE_DISABLE_GPU=1 \
-            //applications/desktop/pose_estimation:pose_estimation_app
+          bazel build -c opt --repository_cache=~/.cache/bazel-repo --define=MEDIAPIPE_DISABLE_GPU=1 //applications/desktop/pose_estimation:pose_estimation_app
 
       - name: Stage Linux desktop archive
         env:
@@ -75,8 +75,7 @@ jobs:
       - name: Build WebAssembly RTMCC bundle
         run: |
           cd mediapipe
-          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt --config=wasm \
-            //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
+          bazel build -c opt --repository_cache=~/.cache/bazel-repo --config=wasm //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
 
       - name: Stage WebAssembly archive
         run: |
@@ -88,7 +87,7 @@ jobs:
         with:
           name: linux-and-wasm-release
           path: |
-            release_bundle/dsail-human-pose-desktop-*.tar.gz
+            release_bundle/dsail-human-pose-desktop-linux-*.tar.gz
             release_bundle/dsail-human-pose-web-wasm-*.zip
 
   build-windows:
@@ -98,7 +97,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - name: Enable symlinks & checkout repository + submodule
+      - name: Checkout repository + submodule
         uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -113,20 +112,23 @@ jobs:
             cmd /c mklink /J $link (Resolve-Path $dir).Path
           }
 
-      - name: Setup MSYS2 & Bazelisk
+      - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           install: git zip unzip
 
-      - uses: bazel-contrib/setup-bazelisk@v3
+      - name: Install Bazelisk
+        run: |
+          $bazelDir = Join-Path $env:RUNNER_TEMP "bazel-bin"
+          New-Item -ItemType Directory -Force -Path $bazelDir | Out-Null
+          curl.exe -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-windows-amd64.exe" -o (Join-Path $bazelDir "bazel.exe")
+          $bazelDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Cache Bazel repository
+      - name: Cache Bazelisk
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cache/bazel
-            ~/.cache/bazelisk
+          path: ~/AppData/Local/bazelisk
           key: bazel-windows-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
           restore-keys: |
             bazel-windows-
@@ -134,7 +136,7 @@ jobs:
       - name: Install OpenCV 3.4.10 to C:\opencv
         run: |
           if (!(Test-Path 'C:\opencv\build\x64\vc15\lib\opencv_world3410.lib')) {
-            curl.exe -fL -o "$env:TEMP\opencv3410.exe" "https://github.com/opencv/opencv/releases/download/3.4.10/opencv-3.4.10-vc14_vc15.exe"
+            curl.exe -fsSL -o "$env:TEMP\opencv3410.exe" "https://github.com/opencv/opencv/releases/download/3.4.10/opencv-3.4.10-vc14_vc15.exe"
             7z x -y "-oC:\" "$env:TEMP\opencv3410.exe"
           }
 
@@ -143,7 +145,6 @@ jobs:
           BAZEL_SH: C:\msys64\usr\bin\bash.exe
         run: |
           Push-Location mediapipe
-          $env:USE_BAZEL_VERSION = "${{ env.BAZEL_VERSION }}"
           bazel build -c opt --define=MEDIAPIPE_DISABLE_GPU=1 --copt=/O2 //applications/desktop/pose_estimation:pose_estimation_app
           Pop-Location
 
@@ -171,43 +172,58 @@ jobs:
           path: release_bundle/dsail-human-pose-desktop-windows-*.zip
 
   build-macos:
-    name: macOS Desktop
-    runs-on: macos-latest
+    name: macOS Desktop (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+            bazel_config: darwin_arm64
+            bazelisk_arch: arm64
+          - arch: x86_64
+            runner: macos-15-intel
+            bazel_config: darwin_x86_64
+            bazelisk_arch: amd64
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository + submodule
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Setup Bazelisk
-        uses: bazel-contrib/setup-bazelisk@v3
+      - name: Install Bazelisk
+        run: |
+          sudo mkdir -p /usr/local/bin
+          sudo curl -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-darwin-${{ matrix.bazelisk_arch }}" -o /usr/local/bin/bazel
+          sudo chmod +x /usr/local/bin/bazel
 
-      - name: Cache Bazel repository
+      - name: Cache Bazel repository & output cache
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cache/bazel
-            ~/.cache/bazelisk
-          key: bazel-macos-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+            ~/Library/Caches/bazelisk
+            ~/Library/Caches/bazel-repo
+          key: bazel-macos-${{ matrix.arch }}-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
           restore-keys: |
-            bazel-macos-
+            bazel-macos-${{ matrix.arch }}-
 
       - name: Install OpenCV via Homebrew & wire MediaPipe macos_opencv path
         run: |
           brew install opencv
           OPENCV_PREFIX="$(brew --prefix opencv)"
           sudo mkdir -p /usr/local/opt
-          sudo ln -sfn "${OPENCV_PREFIX}" /usr/local/opt/opencv@3
+          if [ "${OPENCV_PREFIX}" != "/usr/local/opt/opencv@3" ]; then
+            sudo ln -sfn "${OPENCV_PREFIX}" /usr/local/opt/opencv@3
+          fi
           if [ ! -e "${OPENCV_PREFIX}/include/opencv2" ] && [ -d "${OPENCV_PREFIX}/include/opencv4/opencv2" ]; then
             ln -sfn "${OPENCV_PREFIX}/include/opencv4/opencv2" "${OPENCV_PREFIX}/include/opencv2"
           fi
 
-      - name: Build macOS pose_estimation_app
+      - name: Build macOS (${{ matrix.arch }}) pose_estimation_app
         run: |
           cd mediapipe
-          USE_BAZEL_VERSION=${{ env.BAZEL_VERSION }} bazel build -c opt \
-            --define=MEDIAPIPE_DISABLE_GPU=1 \
-            //applications/desktop/pose_estimation:pose_estimation_app
+          bazel build -c opt --repository_cache=~/Library/Caches/bazel-repo --config=${{ matrix.bazel_config }} --define=MEDIAPIPE_DISABLE_GPU=1 //applications/desktop/pose_estimation:pose_estimation_app
 
       - name: Stage macOS desktop archive
         env:
@@ -222,11 +238,11 @@ jobs:
           fi
           TARGET=desktop ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
 
-      - name: Upload macOS artifact
+      - name: Upload macOS (${{ matrix.arch }}) artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-release
-          path: release_bundle/dsail-human-pose-desktop-macos-*.tar.gz
+          name: macos-${{ matrix.arch }}-release
+          path: release_bundle/dsail-human-pose-desktop-macos-${{ matrix.arch }}-*.tar.gz
 
   publish-release:
     name: Publish GitHub Release / Pre-release
