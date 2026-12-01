@@ -32,7 +32,7 @@ jobs:
             runner: ubuntu-latest
             bazelisk_arch: amd64
             build_wasm: true
-          - arch: aarch64
+          - arch: arm64
             runner: ubuntu-24.04-arm
             bazelisk_arch: arm64
             build_wasm: false
@@ -58,18 +58,26 @@ jobs:
           restore-keys: |
             bazel-linux-${{ matrix.arch }}-
 
-      - name: Install OpenCV & packaging dependencies
+      - name: Install GCC 13, OpenCV & packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libopencv-dev zip python3
+          sudo apt-get install -y gcc-13 g++-13 libopencv-dev zip python3
           if [ ! -e /usr/include/opencv2 ] && [ -d /usr/include/opencv4/opencv2 ]; then
             sudo ln -s /usr/include/opencv4/opencv2 /usr/include/opencv2
           fi
 
       - name: Build Linux (${{ matrix.arch }}) desktop pose_estimation_app
+        env:
+          CC: /usr/bin/gcc-13
+          CXX: /usr/bin/g++-13
         run: |
           cd mediapipe
-          bazel build -c opt --repository_cache=~/.cache/bazel-repo --define=MEDIAPIPE_DISABLE_GPU=1 //applications/desktop/pose_estimation:pose_estimation_app
+          bazel build -c opt \
+            --repo_env=CC=/usr/bin/gcc-13 \
+            --repo_env=CXX=/usr/bin/g++-13 \
+            --repository_cache=~/.cache/bazel-repo \
+            --define=MEDIAPIPE_DISABLE_GPU=1 \
+            //applications/desktop/pose_estimation:pose_estimation_app
 
       - name: Stage Linux (${{ matrix.arch }}) desktop archive
         env:
@@ -86,9 +94,17 @@ jobs:
 
       - name: Build WebAssembly RTMCC bundle
         if: matrix.build_wasm
+        env:
+          CC: /usr/bin/gcc-13
+          CXX: /usr/bin/g++-13
         run: |
           cd mediapipe
-          bazel build -c opt --repository_cache=~/.cache/bazel-repo --config=wasm //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
+          bazel build -c opt \
+            --repo_env=CC=/usr/bin/gcc-13 \
+            --repo_env=CXX=/usr/bin/g++-13 \
+            --repository_cache=~/.cache/bazel-repo \
+            --config=wasm \
+            //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
 
       - name: Stage WebAssembly archive
         if: matrix.build_wasm
@@ -226,13 +242,10 @@ jobs:
         run: |
           brew install opencv
           OPENCV_PREFIX="$(brew --prefix opencv)"
-          sudo mkdir -p /usr/local/opt
-          if [ "${OPENCV_PREFIX}" != "/usr/local/opt/opencv@3" ]; then
-            sudo ln -sfn "${OPENCV_PREFIX}" /usr/local/opt/opencv@3
-          fi
-          if [ ! -e "${OPENCV_PREFIX}/include/opencv2" ] && [ -d "${OPENCV_PREFIX}/include/opencv4/opencv2" ]; then
-            ln -sfn "${OPENCV_PREFIX}/include/opencv4/opencv2" "${OPENCV_PREFIX}/include/opencv2"
-          fi
+          sudo rm -rf /usr/local/opt/opencv@3
+          sudo mkdir -p /usr/local/opt/opencv@3/include /usr/local/opt/opencv@3/lib
+          sudo cp -RL "${OPENCV_PREFIX}/include/opencv4/opencv2" /usr/local/opt/opencv@3/include/opencv2
+          sudo cp -RL "${OPENCV_PREFIX}/lib/"libopencv_*.dylib /usr/local/opt/opencv@3/lib/
 
       - name: Build macOS (${{ matrix.arch }}) pose_estimation_app
         run: |

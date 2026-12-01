@@ -149,7 +149,11 @@ package_desktop() {
   uname_m="$(uname -m)"
   case "${uname_s}" in
     Linux)
-      platform_slug="linux-${uname_m}"
+      if [[ "${uname_m}" == "aarch64" ]]; then
+        platform_slug="linux-arm64"
+      else
+        platform_slug="linux-${uname_m}"
+      fi
       ;;
     Darwin)
       platform_slug="macos-${uname_m}"
