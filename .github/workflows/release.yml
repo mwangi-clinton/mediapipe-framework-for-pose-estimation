@@ -175,7 +175,7 @@ jobs:
           BAZEL_SH: C:\msys64\usr\bin\bash.exe
         run: |
           Push-Location mediapipe
-          bazel build -c opt --define=MEDIAPIPE_DISABLE_GPU=1 --copt=/O2 //applications/desktop/pose_estimation:pose_estimation_app
+          bazel build -c opt --define=MEDIAPIPE_DISABLE_GPU=1 --define=protobuf_allow_msvc=true --copt=/O2 //applications/desktop/pose_estimation:pose_estimation_app
           Pop-Location
 
       - name: Stage Windows desktop archive
@@ -242,10 +242,18 @@ jobs:
         run: |
           brew install opencv
           OPENCV_PREFIX="$(brew --prefix opencv)"
+          VERSION_HPP="$(find -L "${OPENCV_PREFIX}/include" -name 'version.hpp' -path '*/opencv2/core/version.hpp' | head -n 1)"
+          if [ -z "${VERSION_HPP}" ]; then
+            echo "Could not find opencv2/core/version.hpp under ${OPENCV_PREFIX}/include" >&2
+            find -L "${OPENCV_PREFIX}/include" -maxdepth 3 >&2
+            exit 1
+          fi
+          OPENCV2_DIR="$(dirname "$(dirname "${VERSION_HPP}")")"
           sudo rm -rf /usr/local/opt/opencv@3
           sudo mkdir -p /usr/local/opt/opencv@3/include /usr/local/opt/opencv@3/lib
-          sudo cp -RL "${OPENCV_PREFIX}/include/opencv4/opencv2" /usr/local/opt/opencv@3/include/opencv2
+          sudo cp -RL "${OPENCV2_DIR}" /usr/local/opt/opencv@3/include/opencv2
           sudo cp -RL "${OPENCV_PREFIX}/lib/"libopencv_*.dylib /usr/local/opt/opencv@3/lib/
+          ls -la /usr/local/opt/opencv@3/lib/libopencv_*.dylib
 
       - name: Build macOS (${{ matrix.arch }}) pose_estimation_app
         run: |
