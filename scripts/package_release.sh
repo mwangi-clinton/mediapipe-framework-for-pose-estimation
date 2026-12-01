@@ -104,7 +104,7 @@ If this archive was built without bundled models, place these two files under `m
 - `models/cakd_nokd_custom_cnn_small_rtmcc_256x192_fp32.tflite`
 EOF
 
-  local web_archive="${OUT_DIR}/dsail-human-pose-web-wasm-${VERSION}.zip"
+  local web_archive="${OUT_DIR}/human-pose-web-wasm-${VERSION}.zip"
   create_zip "${web_pkg}" "${web_archive}"
   echo "Created Web WASM release archive: ${web_archive}"
 }
@@ -163,7 +163,7 @@ package_desktop() {
       ;;
   esac
 
-  local pkg_name="dsail-human-pose-desktop-${platform_slug}-${VERSION}"
+  local pkg_name="human-pose-desktop-${platform_slug}-${VERSION}"
   local desktop_root="${STAGING_DIR}/desktop_root"
   local desktop_pkg="${desktop_root}/${pkg_name}"
   rm -rf "${desktop_root}"

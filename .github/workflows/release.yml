@@ -23,8 +23,20 @@ env:
 
 jobs:
   build-linux-and-wasm:
-    name: Linux x86_64 Desktop & WebAssembly (WASM)
-    runs-on: ubuntu-latest
+    name: Linux Desktop (${{ matrix.arch }})${{ matrix.build_wasm && ' & WASM' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            bazelisk_arch: amd64
+            build_wasm: true
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            bazelisk_arch: arm64
+            build_wasm: false
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository + submodule
         uses: actions/checkout@v4
@@ -33,7 +45,7 @@ jobs:
 
       - name: Install Bazelisk
         run: |
-          sudo curl -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64" -o /usr/local/bin/bazel
+          sudo curl -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-${{ matrix.bazelisk_arch }}" -o /usr/local/bin/bazel
           sudo chmod +x /usr/local/bin/bazel
 
       - name: Cache Bazelisk & repository cache
@@ -42,9 +54,9 @@ jobs:
           path: |
             ~/.cache/bazelisk
             ~/.cache/bazel-repo
-          key: bazel-linux-wasm-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+          key: bazel-linux-${{ matrix.arch }}-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
           restore-keys: |
-            bazel-linux-wasm-
+            bazel-linux-${{ matrix.arch }}-
 
       - name: Install OpenCV & packaging dependencies
         run: |
@@ -54,12 +66,12 @@ jobs:
             sudo ln -s /usr/include/opencv4/opencv2 /usr/include/opencv2
           fi
 
-      - name: Build Linux x86_64 desktop pose_estimation_app
+      - name: Build Linux (${{ matrix.arch }}) desktop pose_estimation_app
         run: |
           cd mediapipe
           bazel build -c opt --repository_cache=~/.cache/bazel-repo --define=MEDIAPIPE_DISABLE_GPU=1 //applications/desktop/pose_estimation:pose_estimation_app
 
-      - name: Stage Linux desktop archive
+      - name: Stage Linux (${{ matrix.arch }}) desktop archive
         env:
           POSE_MODEL_URL: ${{ vars.POSE_MODEL_URL }}
           DETECTOR_MODEL_URL: ${{ vars.DETECTOR_MODEL_URL }}
@@ -73,22 +85,24 @@ jobs:
           TARGET=desktop ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
 
       - name: Build WebAssembly RTMCC bundle
+        if: matrix.build_wasm
         run: |
           cd mediapipe
           bazel build -c opt --repository_cache=~/.cache/bazel-repo --config=wasm //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
 
       - name: Stage WebAssembly archive
+        if: matrix.build_wasm
         run: |
           VERSION="${{ github.event.inputs.tag || github.ref_name }}"
           TARGET=web ALLOW_MISSING_MODELS=1 bash scripts/package_release.sh "${VERSION}"
 
-      - name: Upload Linux & WASM artifacts
+      - name: Upload Linux (${{ matrix.arch }})${{ matrix.build_wasm && ' & WASM' || '' }} artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: linux-and-wasm-release
+          name: linux-${{ matrix.arch }}-release
           path: |
-            release_bundle/dsail-human-pose-desktop-linux-*.tar.gz
-            release_bundle/dsail-human-pose-web-wasm-*.zip
+            release_bundle/human-pose-desktop-linux-${{ matrix.arch }}-*.tar.gz
+            release_bundle/human-pose-web-wasm-*.zip
 
   build-windows:
     name: Windows x86_64 Desktop
@@ -169,7 +183,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: release_bundle/dsail-human-pose-desktop-windows-*.zip
+          path: release_bundle/human-pose-desktop-windows-*.zip
 
   build-macos:
     name: macOS Desktop (${{ matrix.arch }})
@@ -242,7 +256,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}-release
-          path: release_bundle/dsail-human-pose-desktop-macos-${{ matrix.arch }}-*.tar.gz
+          path: release_bundle/human-pose-desktop-macos-${{ matrix.arch }}-*.tar.gz
 
   publish-release:
     name: Publish GitHub Release / Pre-release
