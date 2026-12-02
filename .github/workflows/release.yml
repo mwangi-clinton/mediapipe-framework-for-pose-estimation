@@ -31,10 +31,12 @@ jobs:
           - arch: x86_64
             runner: ubuntu-latest
             bazelisk_arch: amd64
+            gcc_ver: '14'
             build_wasm: true
           - arch: arm64
             runner: ubuntu-24.04-arm
             bazelisk_arch: arm64
+            gcc_ver: '13'
             build_wasm: false
     runs-on: ${{ matrix.runner }}
     steps:
@@ -58,23 +60,23 @@ jobs:
           restore-keys: |
             bazel-linux-${{ matrix.arch }}-
 
-      - name: Install GCC 13, OpenCV & packaging dependencies
+      - name: Install GCC ${{ matrix.gcc_ver }}, OpenCV & packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-13 g++-13 libopencv-dev zip python3
+          sudo apt-get install -y gcc-${{ matrix.gcc_ver }} g++-${{ matrix.gcc_ver }} libopencv-dev zip python3
           if [ ! -e /usr/include/opencv2 ] && [ -d /usr/include/opencv4/opencv2 ]; then
             sudo ln -s /usr/include/opencv4/opencv2 /usr/include/opencv2
           fi
 
       - name: Build Linux (${{ matrix.arch }}) desktop pose_estimation_app
         env:
-          CC: /usr/bin/gcc-13
-          CXX: /usr/bin/g++-13
+          CC: /usr/bin/gcc-${{ matrix.gcc_ver }}
+          CXX: /usr/bin/g++-${{ matrix.gcc_ver }}
         run: |
           cd mediapipe
           bazel build -c opt \
-            --repo_env=CC=/usr/bin/gcc-13 \
-            --repo_env=CXX=/usr/bin/g++-13 \
+            --repo_env=CC=/usr/bin/gcc-${{ matrix.gcc_ver }} \
+            --repo_env=CXX=/usr/bin/g++-${{ matrix.gcc_ver }} \
             --repository_cache=~/.cache/bazel-repo \
             --define=MEDIAPIPE_DISABLE_GPU=1 \
             //applications/desktop/pose_estimation:pose_estimation_app
@@ -95,13 +97,13 @@ jobs:
       - name: Build WebAssembly RTMCC bundle
         if: matrix.build_wasm
         env:
-          CC: /usr/bin/gcc-13
-          CXX: /usr/bin/g++-13
+          CC: /usr/bin/gcc-${{ matrix.gcc_ver }}
+          CXX: /usr/bin/g++-${{ matrix.gcc_ver }}
         run: |
           cd mediapipe
           bazel build -c opt \
-            --repo_env=CC=/usr/bin/gcc-13 \
-            --repo_env=CXX=/usr/bin/g++-13 \
+            --repo_env=CC=/usr/bin/gcc-${{ matrix.gcc_ver }} \
+            --repo_env=CXX=/usr/bin/g++-${{ matrix.gcc_ver }} \
             --repository_cache=~/.cache/bazel-repo \
             --config=wasm \
             //applications/web/human_pose/rtmcc:pose_estimation_rtmcc_wasm
@@ -170,12 +172,18 @@ jobs:
             7z x -y "-oC:\" "$env:TEMP\opencv3410.exe"
           }
 
-      - name: Build Windows pose_estimation_app.exe
+      - name: Enable Windows long paths & build pose_estimation_app.exe
         env:
           BAZEL_SH: C:\msys64\usr\bin\bash.exe
         run: |
+          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1
+          New-Item -ItemType Directory -Force -Path 'C:\b' | Out-Null
           Push-Location mediapipe
-          bazel build -c opt --define=MEDIAPIPE_DISABLE_GPU=1 --define=protobuf_allow_msvc=true --copt=/O2 //applications/desktop/pose_estimation:pose_estimation_app
+          bazel --output_user_root=C:/b --windows_enable_symlinks build -c opt `
+            --define=MEDIAPIPE_DISABLE_GPU=1 `
+            --define=protobuf_allow_msvc=true `
+            --copt=/O2 `
+            //applications/desktop/pose_estimation:pose_estimation_app
           Pop-Location
 
       - name: Stage Windows desktop archive
@@ -238,27 +246,48 @@ jobs:
           restore-keys: |
             bazel-macos-${{ matrix.arch }}-
 
-      - name: Install OpenCV via Homebrew & wire MediaPipe macos_opencv path
+      - name: Cache prebuilt OpenCV 4.10.0 for macOS
+        id: opencv-cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/opt/opencv@3
+          key: opencv-4.10.0-macos-${{ matrix.arch }}-v1
+
+      - name: Build OpenCV 4.10.0 for macOS (${{ matrix.arch }})
+        if: steps.opencv-cache.outputs.cache-hit != 'true'
         run: |
-          brew install opencv
-          OPENCV_PREFIX="$(brew --prefix opencv)"
-          VERSION_HPP="$(find -L "${OPENCV_PREFIX}/include" -name 'version.hpp' -path '*/opencv2/core/version.hpp' | head -n 1)"
-          if [ -z "${VERSION_HPP}" ]; then
-            echo "Could not find opencv2/core/version.hpp under ${OPENCV_PREFIX}/include" >&2
-            find -L "${OPENCV_PREFIX}/include" -maxdepth 3 >&2
-            exit 1
-          fi
-          OPENCV2_DIR="$(dirname "$(dirname "${VERSION_HPP}")")"
+          brew install cmake ninja
+          WORK_OCV="$(mktemp -d)"
+          curl -fsSL "https://github.com/opencv/opencv/archive/refs/tags/4.10.0.tar.gz" -o "${WORK_OCV}/opencv.tar.gz"
+          tar -xzf "${WORK_OCV}/opencv.tar.gz" -C "${WORK_OCV}"
+          cmake -G Ninja -S "${WORK_OCV}/opencv-4.10.0" -B "${WORK_OCV}/build" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr/local/opt/opencv@3 \
+            -DCMAKE_MACOSX_RPATH=ON \
+            -DCMAKE_INSTALL_NAME_DIR=@rpath \
+            -DBUILD_LIST=core,imgproc,imgcodecs,videoio,highgui,calib3d,features2d,video \
+            -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_DOCS=OFF \
+            -DBUILD_opencv_apps=OFF -DBUILD_opencv_python3=OFF -DBUILD_opencv_python2=OFF \
+            -DWITH_FFMPEG=OFF -DWITH_GSTREAMER=OFF -DWITH_QT=OFF -DWITH_VTK=OFF \
+            -DWITH_OPENEXR=OFF -DWITH_EIGEN=OFF -DWITH_IPP=OFF -DWITH_OPENCL=OFF \
+            -DWITH_WEBP=OFF -DOPENCV_GENERATE_PKGCONFIG=OFF
+          cmake --build "${WORK_OCV}/build" -j "$(sysctl -n hw.ncpu)"
           sudo rm -rf /usr/local/opt/opencv@3
-          sudo mkdir -p /usr/local/opt/opencv@3/include /usr/local/opt/opencv@3/lib
-          sudo cp -RL "${OPENCV2_DIR}" /usr/local/opt/opencv@3/include/opencv2
-          sudo cp -RL "${OPENCV_PREFIX}/lib/"libopencv_*.dylib /usr/local/opt/opencv@3/lib/
-          ls -la /usr/local/opt/opencv@3/lib/libopencv_*.dylib
+          sudo cmake --install "${WORK_OCV}/build"
+          sudo cp -RL /usr/local/opt/opencv@3/include/opencv4/opencv2 /usr/local/opt/opencv@3/include/opencv2
+          sudo chown -R "$(whoami)" /usr/local/opt/opencv@3
+          rm -rf "${WORK_OCV}"
 
       - name: Build macOS (${{ matrix.arch }}) pose_estimation_app
         run: |
           cd mediapipe
-          bazel build -c opt --repository_cache=~/Library/Caches/bazel-repo --config=${{ matrix.bazel_config }} --define=MEDIAPIPE_DISABLE_GPU=1 //applications/desktop/pose_estimation:pose_estimation_app
+          bazel build -c opt \
+            --repository_cache=~/Library/Caches/bazel-repo \
+            --config=${{ matrix.bazel_config }} \
+            --define=MEDIAPIPE_DISABLE_GPU=1 \
+            --linkopt=-Wl,-rpath,@loader_path/../lib \
+            //applications/desktop/pose_estimation:pose_estimation_app
 
       - name: Stage macOS desktop archive
         env:

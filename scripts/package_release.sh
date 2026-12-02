@@ -128,7 +128,8 @@ find_desktop_binary() {
       "${bazel_out_dir}/darwin_x86_64-opt/bin/applications/desktop/pose_estimation/pose_estimation_app${ext}"
     )
   fi
-  for cand in "${candidates[@]}"; do
+  for cand in "${candidates[@]}" \
+    "/c/b/"*"/execroot/_main/bazel-out/x64_windows-opt/bin/applications/desktop/pose_estimation/pose_estimation_app${ext}"; do
     if [[ -f "${cand}" ]]; then
       echo "${cand}"
       return 0
@@ -205,10 +206,17 @@ EOF
   else
     cp -f "${desktop_bin}" "${desktop_pkg}/run/pose_estimation_app"
     chmod +x "${desktop_pkg}/run/pose_estimation_app"
+    if [[ "${uname_s}" == "Darwin" && -d "/usr/local/opt/opencv@3/lib" ]]; then
+      mkdir -p "${desktop_pkg}/lib"
+      cp -a /usr/local/opt/opencv@3/lib/libopencv_*.dylib "${desktop_pkg}/lib/" 2>/dev/null || true
+    fi
     cat > "${desktop_pkg}/run_webcam.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -d "${ROOT_DIR}/lib" ]]; then
+  export DYLD_LIBRARY_PATH="${ROOT_DIR}/lib:${DYLD_LIBRARY_PATH:-}"
+fi
 cd "${ROOT_DIR}/run"
 exec ./pose_estimation_app \
   --calculator_graph_config_file=custom/graphs/human_pose/top_down/pose_estimation_rtmcc.pbtxt \
@@ -223,7 +231,7 @@ EOF
 ## Prerequisites
 - **Linux**: `libopencv-dev` (or runtime `libopencv-core` / `highgui` / `imgproc` / `videoio` shared libraries)
 - **Windows**: `opencv_world3410.dll` is bundled inside `run/`
-- **macOS**: `brew install opencv`
+- **macOS**: OpenCV 4.10.0 `.dylib` libraries are bundled under `lib/` (use `./run_webcam.sh`)
 
 ## Models Required
 Ensure these files are placed under `models/`:
