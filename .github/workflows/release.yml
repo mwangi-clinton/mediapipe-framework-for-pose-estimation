@@ -157,13 +157,23 @@ jobs:
           curl.exe -fsSL "https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-windows-amd64.exe" -o (Join-Path $bazelDir "bazel.exe")
           $bazelDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Cache Bazelisk
+      - name: Cache Bazelisk & repository cache
         uses: actions/cache@v4
         with:
-          path: ~/AppData/Local/bazelisk
-          key: bazel-windows-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
+          path: |
+            ~/AppData/Local/bazelisk
+            C:/bazel-repo
+          key: bazel-windows-repo-${{ hashFiles('mediapipe/MODULE.bazel', 'mediapipe/.bazelrc', 'mediapipe/WORKSPACE') }}
           restore-keys: |
-            bazel-windows-
+            bazel-windows-repo-
+
+      - name: Restore Windows Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:/bazel-disk-cache
+          key: bazel-win-disk-${{ github.run_id }}
+          restore-keys: |
+            bazel-win-disk-
 
       - name: Install OpenCV 3.4.10 to C:\opencv
         run: |
@@ -177,14 +187,24 @@ jobs:
           BAZEL_SH: C:\msys64\usr\bin\bash.exe
         run: |
           Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1
-          New-Item -ItemType Directory -Force -Path 'C:\b' | Out-Null
+          New-Item -ItemType Directory -Force -Path 'C:\b', 'C:\bazel-repo', 'C:\bazel-disk-cache' | Out-Null
           Push-Location mediapipe
           bazel --output_user_root=C:/b --windows_enable_symlinks build -c opt `
+            --repository_cache=C:/bazel-repo `
+            --disk_cache=C:/bazel-disk-cache `
             --define=MEDIAPIPE_DISABLE_GPU=1 `
             --define=protobuf_allow_msvc=true `
             --copt=/O2 `
             //applications/desktop/pose_estimation:pose_estimation_app
           Pop-Location
+
+      - name: Save Windows Bazel disk cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: C:/bazel-disk-cache
+          key: bazel-win-disk-${{ github.run_id }}
 
       - name: Stage Windows desktop archive
         shell: C:\msys64\usr\bin\bash.exe -eo pipefail -c "{0}"
